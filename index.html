@@ -5,24 +5,53 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>DEPT. 404</title>
 <style>
-/* Bare layout only. The real UI design comes later and can replace this whole block. */
+/* Bare layout only: it places the sections. The real UI design comes later and can replace this whole block. */
 :root { color-scheme: light dark; }
-body { margin: 0 auto; max-width: 960px; padding: 16px; font: 15px/1.5 system-ui, sans-serif; }
+body { margin: 0 auto; max-width: 1200px; padding: 16px; font: 15px/1.5 system-ui, sans-serif; }
 nav, .bar { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: 10px 0; }
-h1 { font-size: 22px; } h2 { font-size: 17px; margin-top: 28px; }
-.list { list-style: none; padding: 0; }
-.list li { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; padding: 8px 0; border-bottom: 1px solid #8884; }
-.list li.now { background: #8882; }
-.list img { width: 120px; aspect-ratio: 16 / 9; object-fit: cover; }
-.list .info { flex: 1; min-width: 160px; }
+h1 { font-size: 22px; margin: 8px 0; } h2 { font-size: 17px; margin-top: 28px; }
 .muted { opacity: .7; font-size: 13px; }
+.text { white-space: pre-line; overflow-wrap: anywhere; }
+button, select, input, textarea { font: inherit; padding: 5px 10px; max-width: 100%; box-sizing: border-box; }
+.button { border: 1px solid #8888; border-radius: 4px; padding: 5px 10px; text-decoration: none; }
+.warn { border-left: 4px solid #d98200; padding-left: 10px; white-space: pre-line; }
+.log { white-space: pre-wrap; font: 12px/1.6 ui-monospace, monospace; border: 1px solid #8884; padding: 10px; max-height: 280px; overflow: auto; }
+/* channel page */
+.banner { display: block; width: 100%; aspect-ratio: 16 / 5; max-height: 320px; object-fit: cover; }
+.who { display: flex; align-items: center; gap: 12px; }
+.avatar { width: 56px; height: 56px; border-radius: 50%; object-fit: cover; flex: none; }
+.channel { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 24px; align-items: start; }
+@media (max-width: 800px) { .channel { grid-template-columns: minmax(0, 1fr); } }
+.tools { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; border-bottom: 1px solid #8884; }
+.side { border: 1px solid #8884; border-radius: 8px; padding: 0 14px 12px; margin-top: 10px; }
+.side dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; } .side dd { margin: 0; overflow-wrap: anywhere; }
+.people a { display: flex; align-items: center; gap: 10px; padding: 5px 0; }
+.people .avatar { width: 36px; height: 36px; }
+/* video lists */
+.list { list-style: none; padding: 0; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 18px 14px; }
+.grid li { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.queue li { display: flex; gap: 12px; align-items: center; padding: 8px 0; border-bottom: 1px solid #8884; }
+.queue li.now { background: #8882; }
+.queue .thumb { width: 130px; flex: none; }
+.thumb { position: relative; display: block; aspect-ratio: 16 / 9; background: #8882; }
+.thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.badge, .dur { position: absolute; background: #000c; color: #fff; font-size: 11px; padding: 1px 6px; border-radius: 4px; }
+.badge { left: 5px; top: 5px; } .dur { right: 5px; bottom: 5px; }
+.info { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.menu summary { cursor: pointer; width: 2em; list-style: none; }
+.menu summary::-webkit-details-marker { display: none; }
+.menu select { display: block; margin: 4px 0; }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 14px; }
+.cards a { display: flex; flex-direction: column; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
+/* forms */
+fieldset { border: 1px solid #8884; border-radius: 8px; margin: 12px 0; min-width: 0; }
+.field { display: flex; flex-direction: column; gap: 2px; margin: 8px 0; max-width: 520px; }
+/* player */
 .player { position: relative; width: 100%; aspect-ratio: 16 / 9; min-height: 200px; background: #000; }
 .player > div, .player iframe { position: absolute; inset: 0; width: 100%; height: 100%; }
 .player .perror { background: #222; color: #fff; display: grid; place-content: center; text-align: center; padding: 12px; }
 .perror a { color: #fff; }
-button, select, input { font: inherit; padding: 5px 10px; }
-.warn { border-left: 4px solid #d98200; padding-left: 10px; white-space: pre-line; }
-.log { white-space: pre-wrap; font: 12px/1.6 ui-monospace, monospace; border: 1px solid #8884; padding: 10px; max-height: 280px; overflow: auto; }
 footer { margin-top: 48px; border-top: 1px solid #8884; padding-top: 12px; font-size: 13px; }
 #toast { position: fixed; left: 16px; right: 16px; bottom: 16px; max-width: 520px; margin: auto; background: #222; color: #fff; padding: 12px 16px; border-radius: 8px; white-space: pre-line; display: none; }
 #toast.on { display: block; }
@@ -47,28 +76,23 @@ footer { margin-top: 48px; border-top: 1px solid #8884; padding-top: 12px; font-
    DEPT. 404 — single-file K-pop hub for official YouTube channels.
    Built on MyCorner's engine.
    Sections: 1 settings you may edit · 2 helpers · 3 state · 4 YouTube API
-   · 5 sync · 6 sorting · 7 published catalog · 8 player · 9 screens
-   · 10 router and events
+   · 5 sync · 6 sorting and grouping · 7 channel list and published catalog · 8 player · 9 screens
+   · 10 router, channel changes and events
    ========================================================================== */
 
 /* ---------- 1. Settings you may edit ---------- */
-/* One entry per official channel. To add an artist, copy a line and change it. Companies appear on the
-   Home screen by themselves, in the order they first show up here.
-   - id:      a short unique name, lowercase, no spaces. Don't change it later.
-   - handle:  the @name in the channel's address. If you change it, that channel's saved videos are cleared.
-   - members: optional. Gives a member a page made from the group's channel: it lists the videos
-              whose title STARTS with the member's name (titleStart), which is how solo releases are titled. */
-const SOURCES = [
-  { id: "blackpink",   name: "BLACKPINK",   company: "YG Entertainment", handle: "@BLACKPINK" },
-  { id: "bigbang",     name: "BIGBANG",     company: "YG Entertainment", handle: "@BIGBANG" },
-  { id: "babymonster", name: "BABYMONSTER", company: "YG Entertainment", handle: "@BABYMONSTER" },
-  { id: "winner",      name: "WINNER",      company: "YG Entertainment", handle: "@WINNER" },
-  { id: "treasure",    name: "TREASURE",    company: "YG Entertainment", handle: "@TREASURE" },
-  { id: "sechskies",   name: "SECHSKIES",   company: "YG Entertainment", handle: "@SECHSKIES",
-    members: [{ id: "eunjiwon", name: "EUN JIWON", titleStart: /^(은지원|eun[\s-]*ji[\s-]*won)/i }] }
+/* The channels you start with. As soon as you add, edit or remove one on the Manage channels page,
+   your own list (saved in this browser) is used instead, so you never need to edit this. */
+const DEFAULT_ARTISTS = [
+  { id: "blackpink",   name: "BLACKPINK",   company: "YG Entertainment", channel: "@BLACKPINK" },
+  { id: "bigbang",     name: "BIGBANG",     company: "YG Entertainment", channel: "@BIGBANG" },
+  { id: "babymonster", name: "BABYMONSTER", company: "YG Entertainment", channel: "@BABYMONSTER" },
+  { id: "winner",      name: "WINNER",      company: "YG Entertainment", channel: "@WINNER" },
+  { id: "treasure",    name: "TREASURE",    company: "YG Entertainment", channel: "@TREASURE" },
+  { id: "sechskies",   name: "SECHSKIES",   company: "YG Entertainment", channel: "@SECHSKIES" },
+  // A "member page" has no channel of its own: it shows the parent's videos whose title starts with these names.
+  { id: "eunjiwon",    name: "EUN JIWON",   parent: "sechskies", titleNames: "EUN JIWON, 은지원" }
 ];
-/* Everything that has its own page: each channel, followed by its member pages. */
-const ARTISTS = SOURCES.flatMap(src => [src, ...(src.members || []).map(m => ({ ...m, company: src.company, source: src }))]);
 /* A "short" is a portrait (taller than wide) clip of 3 minutes or less, or anything the channel tagged #shorts. */
 const SHORT_LIMIT = 180; // seconds
 const isShort = v => /#shorts\b/i.test(v.t) || (v.tall === 1 && v.dur <= SHORT_LIMIT);
@@ -140,7 +164,9 @@ const store = {
 };
 const S = {
   settings: { apiKey: "", autoNext: true, ...store.get("settings", {}) },
-  catalog: {},                           // sourceId -> that channel's videos, playlists and sync positions
+  artists: [],                           // your channel and member pages, with the details you typed (never expires)
+  follows: [].concat(store.get("follows", [])), // pages this browser follows
+  catalog: {},                           // channel id -> that channel's YouTube details, videos and playlists
   overrides: store.get("overrides", {}), // videoId -> { cat } : your manual corrections, kept across syncs
   snapshotAt: 0,                         // when the published file was exported (0 = using this browser's own catalog)
   notice: "",                            // an important message shown on the Home and Settings screens
@@ -184,33 +210,45 @@ function saveCatalog() {
     .catch(() => toast("The catalog could not be saved in this browser.\nIt still works until you close this page. Free some disk space, then sync again."));
 }
 const save = k => k === "catalog" ? saveCatalog() : store.set(k, S[k]);
+/* A channel page has its own YouTube channel. A member page borrows its parent's. */
+const channels = () => S.artists.filter(a => !a.parent);
+const artistById = id => S.artists.find(a => a.id === id);
+const membersOf = id => S.artists.filter(a => a.parent === id);
+const sourceOf = a => a.parent ? artistById(a.parent) : a;
+const companyOf = a => sourceOf(a)?.company || "Other artists";
+const pageOrder = () => channels().flatMap(c => [c, ...membersOf(c.id)]); // each channel, then its members
+const sameChannel = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
+
 async function initStorage() {
+  const saved = store.get("artists", null);
+  S.artists = Array.isArray(saved) ? cleanArtists(saved) : DEFAULT_ARTISTS.map(a => ({ ...a }));
   try { await idb.open(); idbOk = true; } catch { idbOk = false; }
   if (idbOk) {
     try { S.catalog = (await idb.get("catalog")) || {}; } catch { idbOk = false; }
   }
   if (!idbOk) S.catalog = store.get("catalog", {});
-  for (const src of SOURCES) if (S.catalog[src.id] && S.catalog[src.id].handle !== src.handle) delete S.catalog[src.id]; // handle was edited in SOURCES
+  for (const a of channels()) if (S.catalog[a.id] && !sameChannel(S.catalog[a.id].handle, a.channel)) delete S.catalog[a.id]; // points at a different channel now
   const old = dropExpired(S.catalog);
   if (old.length) {
-    S.notice = `Saved details for ${old.join(", ")} were more than 30 days old, so they were deleted (YouTube requires this).\nYour category corrections are kept. Sync again to get the videos back.`;
+    S.notice = `Saved details for ${old.join(", ")} were more than 30 days old, so they were deleted (YouTube requires this).\nYour channel list, page details and category corrections are kept. Sync again to get the videos back.`;
     save("catalog");
   }
   invalidate();
 }
 const MAX_AGE = 30 * 864e5; // 30 days: YouTube's limit for keeping its details without refreshing them
-/* Removes artists whose saved details are older than that, and returns their names. */
-function dropExpired(catalog) {
-  return SOURCES.filter(src => {
-    const c = catalog[src.id];
-    if (!c || !Object.keys(c.videos || {}).length || Date.now() - c.refreshedAt <= MAX_AGE) return false;
-    delete catalog[src.id];
+/* Removes YouTube data older than that, and returns the names of the channels it belonged to.
+   Your channel list and the page details you typed are stored separately and are never removed here. */
+function dropExpired(catalog, artists = S.artists) {
+  return Object.keys(catalog).filter(id => {
+    const c = catalog[id];
+    if (!(Object.keys(c.videos || {}).length || c.info) || Date.now() - c.refreshedAt <= MAX_AGE) return false;
+    delete catalog[id];
     return true;
-  }).map(src => src.name);
+  }).map(id => artists.find(a => a.id === id)?.name || id);
 }
 let libCache = null;
 const invalidate = () => { libCache = null; };
-const newCatalog = src => ({ handle: src.handle, channelId: "", channelTitle: "", uploadsId: "", videos: {}, playlists: {}, missing: {}, complete: false, syncedAt: 0, refreshedAt: 0 });
+const newCatalog = src => ({ handle: src.channel, channelId: "", channelTitle: "", uploadsId: "", info: null, videos: {}, playlists: {}, missing: {}, complete: false, syncedAt: 0, refreshedAt: 0 });
 
 /* ---------- 4. YouTube Data API v3 (quota-aware) ---------- */
 class ApiError extends Error { constructor(msg, code) { super(msg); this.code = code; } }
@@ -283,19 +321,35 @@ async function fetchVideos(ids) {
   }
   return out;
 }
-/* Always asks YouTube which channel the handle belongs to (1 quota unit). That way an imported file can
-   never decide it for you, and the channel's name stays current. */
-async function resolveChannel(src, cat) {
-  const r = await yt("channels", { part: "snippet,contentDetails", forHandle: src.handle });
+/* Asks YouTube for a channel (1 quota unit). */
+async function findChannel(ref) {
+  const r = await yt("channels", { part: "snippet,contentDetails,brandingSettings", ...(ref.channelId ? { id: ref.channelId } : { forHandle: ref.handle }) });
   const ch = r.items?.[0];
-  if (!ch) throw new ApiError(`No channel was found for "${src.handle}".\nCheck this artist's handle in the SOURCES list near the top of the script.`, "nochannel");
+  if (!ch) throw new ApiError(`No channel was found for "${ref.channelId || ref.handle}".\nCheck the link on the Manage channels page.`, "nochannel");
+  return ch;
+}
+/* What the channel page shows from YouTube itself. */
+const channelInfo = ch => ({
+  title: ch.snippet.title || "", avatar: bestThumb(ch.snippet.thumbnails),
+  banner: ch.brandingSettings?.image?.bannerExternalUrl || "", description: (ch.snippet.description || "").slice(0, 1000)
+});
+/* Always asks YouTube which channel the link belongs to. That way an imported file can never decide it
+   for you, and the channel's name and pictures stay current. */
+async function resolveChannel(src, cat) {
+  const ref = parseChannelRef(src.channel);
+  if (!ref) throw new ApiError(`"${src.channel}" isn't a channel link, @handle or ID.\nFix it on the Manage channels page.`, "nochannel");
+  const ch = await findChannel(ref);
+  const twin = channels().find(a => a.id !== src.id && S.catalog[a.id]?.channelId === ch.id);
+  if (twin) throw new ApiError(`This is the same channel as "${twin.name}".\nRemove one of the two on the Manage channels page.`, "nochannel");
   if (cat.channelId && cat.channelId !== ch.id) {
     Object.assign(cat, newCatalog(src));
     log("The saved videos came from a different channel, so they were cleared.");
   }
   if (!cat.channelId) log(`Channel found: ${ch.snippet.title}`);
   cat.channelId = ch.id; cat.channelTitle = ch.snippet.title; cat.uploadsId = ch.contentDetails.relatedPlaylists.uploads;
+  cat.info = channelInfo(ch);
   for (const [id, v] of Object.entries(cat.videos)) if (v.ch !== ch.id) delete cat.videos[id]; // only this channel's videos belong here
+  if (!Object.keys(cat.videos).length) cat.refreshedAt = Date.now(); // nothing older is stored, so all of it is fresh
 }
 
 const BATCH_LIMIT = 1000; // videos per first sync and per "Load older" press (about 40 quota units)
@@ -432,7 +486,6 @@ async function syncSource(src, { older = false } = {}) {
     if (older && cat.complete) log("There are no older videos left to load.");
     else {
       const firstTime = !hasUploads(cat);
-      if (!Object.keys(cat.videos).length) cat.refreshedAt = Date.now(); // nothing stored yet, so everything about to arrive is fresh
       log(firstTime ? `First sync: loading up to ${BATCH_LIMIT} videos...` : "Checking for new videos...");
       let added = firstTime ? 0 : await loadNew(cat); // new uploads always come first
       if ((firstTime || older) && !cancelSync) {
@@ -496,46 +549,162 @@ function classify(v) {
 const needsShape = id => Object.values(S.catalog[id]?.videos || {}).some(v => v.tall === undefined);
 /* The artist comes from the channel. The category comes from your correction if there is one, otherwise from the rules. */
 const LEADING_TAGS = /^(\s*\[[^\]]*\])*\s*/; // "[MV] " and similar in front of a title
+/* Does the title start with one of the member's names? Spaces and hyphens don't matter:
+   "EUN JIWON" also matches "Eun Ji-won". */
+function startsWithName(title, names) {
+  const gap = "[^\\p{L}\\p{N}]*";
+  return String(names).split(",").map(n => n.normalize("NFKC").replace(/[^\p{L}\p{N}]+/gu, "")).filter(Boolean)
+    .some(n => new RegExp(`^${gap}${[...n].join(gap)}(?![a-z0-9])`, "iu").test(title.replace(LEADING_TAGS, "")));
+}
 function buildLibrary() {
   if (libCache) return libCache;
   const all = [], byArtist = new Map(), byId = new Map();
-  for (const src of SOURCES) {
+  for (const src of channels()) {
     const list = Object.values(S.catalog[src.id]?.videos || {}).filter(v => v.priv !== "private")
       .map(v => ({ ...v, source: src, category: S.overrides[v.id]?.cat || classify(v) }))
       .sort((a, b) => b.pub - a.pub);
     byArtist.set(src.id, list);
-    for (const m of src.members || []) byArtist.set(m.id, list.filter(v => m.titleStart.test(v.t.replace(LEADING_TAGS, ""))));
+    for (const m of membersOf(src.id)) byArtist.set(m.id, list.filter(v => startsWithName(v.t, m.titleNames || m.name)));
     list.forEach(v => { all.push(v); byId.set(v.id, v); });
   }
   all.sort((a, b) => b.pub - a.pub);
-  return libCache = { all, byArtist, byId };
+  return libCache = { all, byArtist, byId, collections: new Map() };
 }
 
-/* ---------- 7. Published catalog ---------- */
+/* "More from": the site's own grouping. Videos are collected by the release or tour named in their titles,
+   so it works for any channel without playlists or upkeep. */
+const MIN_COLLECTION = 3;                                       // fewer videos than this is not worth a card
+const NOT_ENOUGH_ON_THEIR_OWN = ["behind", "variety", "other"]; // a card needs at least one video outside these
+// The first quoted words in a title. An apostrophe inside a word (I'M, WINNER's) is not a quote.
+const QUOTED = /[“「『]([^“”「」『』]+)[”」』]|"([^"]+)"|(?<![\p{L}\p{N}])[‘'](.+?)[’'](?![\p{L}\p{N}])/u;
+// "WORLD TOUR [BORN PINK]", "CONCERT [REBOOT]" or "[CROSS] TOUR"
+const TOUR_NAME = /\b(?:tour|concert)\b[^\[\]]{0,20}\[\s*([^\[\]]+?)\s*\]|\[\s*([^\[\]]+?)\s*\]\s*(?:world\s+)?tour\b/i;
+const squash = s => s.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+/* Drops what doesn't change which song it is: featured artists and version labels. */
+const baseName = name => name
+  .replace(/\((?:feat|prod|with)\b[^)]*\)/gi, "")
+  .replace(/\([^()]*\bver(sion)?\b[^()]*\)/gi, "")                // "(Japanese Ver.)"
+  .replace(/\s*[-–~][^-–~]*\bver(sion)?\b.*$/i, "")               // "-JP Ver.-"
+  .replace(/\s+(remix|japanese|jp|rock)?\s*ver(sion)?\.?\s*$/i, "")
+  .trim();
+/* "직진 (JIKJIN)" can also be written as just 직진 or JIKJIN, so all three mean the same song. */
+function aliasesOf(name) {
+  const full = squash(name), pair = name.match(/^(.*?)\(([^()]+)\)\s*$/);
+  if (!pair) return [full];
+  const [a, b] = [pair[1], pair[2]].map(squash);
+  return a && b && /[a-z]/.test(a) !== /[a-z]/.test(b) ? [full, a, b] : [full];
+}
+function collectionsFor(artistId) {
+  const lib = buildLibrary(), cached = lib.collections.get(artistId);
+  if (cached) return cached;
+  const groups = new Set(), byAlias = new Map(), unnamed = [];
+  const add = (kind, name, video) => {
+    const aliases = aliasesOf(name).filter(Boolean).map(a => `${kind}-${a}`);
+    if (!aliases.length) return;
+    const found = [...new Set(aliases.map(a => byAlias.get(a)).filter(Boolean))];
+    const group = found[0] || { kind, aliases: new Set(), items: new Map() };
+    for (const other of found.slice(1)) { // this title shows that two groups are the same song
+      other.items.forEach((n, v) => group.items.set(v, n)); other.aliases.forEach(a => { group.aliases.add(a); byAlias.set(a, group); }); groups.delete(other);
+    }
+    aliases.forEach(a => { group.aliases.add(a); byAlias.set(a, group); });
+    group.items.set(video, name); groups.add(group);
+  };
+  for (const v of lib.byArtist.get(artistId) || []) {
+    const words = v.t.replace(/#[^\s#]+/g, " ");
+    const tour = words.match(TOUR_NAME);
+    if (tour) add("tour", tour[1] || tour[2], v);
+    const quote = words.match(QUOTED), song = quote && baseName(quote[1] || quote[2] || quote[3]);
+    if (song && !/\b(tour|concert)\b/i.test(song)) add("release", song, v);
+    else unnamed.push([v, words]);
+  }
+  // Second pass: titles without quotes, such as "BIGBANG - LOSER M/V (JP Short Ver.)", join a song already found.
+  for (const [v, words] of unnamed) {
+    const m = words.match(/\s[-–]\s+(.+?)(?=\s*(?:\(|\bm\/?v\b|\s[-–]|$))/i), group = m && byAlias.get(`release-${squash(m[1])}`);
+    if (group) group.items.set(v, "");
+  }
+  const out = [...groups].map(g => {
+    const videos = [...g.items.keys()].sort((a, b) => b.pub - a.pub);
+    const lead = videos.find(v => v.category === "mv" && g.items.get(v)) || videos.find(v => g.items.get(v));
+    return { key: [...g.aliases].sort()[0], kind: g.kind === "tour" ? "Tour" : "Release", name: g.items.get(lead), videos,
+      cover: (videos.find(v => v.category === "mv" && v.th) || videos.find(v => v.th))?.th || "", latest: videos[0].pub };
+  }).filter(c => c.videos.length >= MIN_COLLECTION && c.videos.some(v => !NOT_ENOUGH_ON_THEIR_OWN.includes(v.category)))
+    .sort((a, b) => b.latest - a.latest); // most recently active first
+  lib.collections.set(artistId, out);
+  return out;
+}
+const SORTS = {
+  latest: ["Latest first", (a, b) => b.pub - a.pub],
+  oldest: ["Oldest first", (a, b) => a.pub - b.pub],
+  views:  ["Most viewed",  (a, b) => b.vc - a.vc]
+};
+/* The videos a page shows. group is "all", a category, or "c:<key>" for one "More from" collection. */
+function listFor(artistId, group, sort = "latest") {
+  const mine = buildLibrary().byArtist.get(artistId) || [];
+  const list = group === "all" ? mine
+    : group.startsWith("c:") ? collectionsFor(artistId).find(c => c.key === group.slice(2))?.videos || []
+    : mine.filter(v => v.category === group);
+  return Object.hasOwn(SORTS, sort) && sort !== "latest" ? [...list].sort(SORTS[sort][1]) : list;
+}
+
+/* ---------- 7. Channel list and published catalog ---------- */
 /* You export the file, put it next to this page, and visitors browse without an API key.
-   It holds only public YouTube information and your category corrections.
-   Everything read from it is checked, because it is just a file. Fields not listed in cleanSnapshot are dropped. */
+   It holds your channel list and page details, public YouTube information and your category corrections.
+   Everything read from it is checked, because it is just a file. Fields not listed here are dropped. */
 const isAdmin = () => !!S.settings.apiKey; // visitors have no key, so management tools stay hidden for them
 const badKey = k => k === "__proto__" || k === "constructor" || k === "prototype";
 const VID_RE = /^[\w-]{11}$/;
 const safeImg = u => typeof u === "string" && /^https:\/\/[\w.-]+\.(ytimg|ggpht|googleusercontent)\.com\//.test(u) ? u : "";
 const str = (v, n) => typeof v === "string" ? v.slice(0, n) : "";
+/* Reads a pasted channel link, handle or ID. (Copied from MyCorner.) */
+function parseChannelRef(raw) {
+  const r = String(raw || "").trim(); if (!r) return null;
+  let m = r.match(/youtube\.com\/channel\/(UC[\w-]{20,})/i) || r.match(/^(UC[\w-]{20,})$/);
+  if (m) return { channelId: m[1], handle: "" };
+  m = r.match(/youtube\.com\/(@[\w.\-]+)/i) || r.match(/^@?([\w.\-]{3,})$/);
+  if (m) return { channelId: "", handle: m[1].startsWith("@") ? m[1] : "@" + m[1] };
+  return null;
+}
+const safeHttps = u => typeof u === "string" && /^https:\/\/[^\s"'<>]+$/i.test(u.trim()) ? u.trim().slice(0, 600) : "";
+const ID_RE = /^[a-z0-9-]{1,40}$/;
+const TEXT_FIELDS = { tagline: 120, intro: 300, about: 1500, debut: 40, members: 300 }; // page details you type, with length limits
+/* Checks a channel list, whether it comes from this browser, a form or a file. */
+function cleanArtists(list) {
+  if (!Array.isArray(list)) return [];
+  const out = [], seen = new Set(), entries = list.slice(0, 500);
+  const usable = a => a && typeof a.id === "string" && ID_RE.test(a.id) && !badKey(a.id) && !seen.has(a.id) && str(a.name, 80).trim();
+  const take = (a, extra) => {
+    const rec = { id: a.id, name: str(a.name, 80).trim(), ...extra };
+    for (const [k, max] of Object.entries(TEXT_FIELDS)) { const text = str(a[k], max).trim(); if (text) rec[k] = text; }
+    for (const k of ["bannerUrl", "avatarUrl"]) if (safeHttps(a[k])) rec[k] = safeHttps(a[k]);
+    out.push(rec); seen.add(a.id);
+  };
+  for (const a of entries) {
+    const ref = usable(a) && !a.parent && parseChannelRef(a.channel);
+    if (ref) take(a, { company: str(a.company, 80).trim(), channel: ref.channelId || ref.handle });
+  }
+  for (const a of entries) // member pages come second, because their channel must exist
+    if (usable(a) && a.parent && out.some(p => p.id === a.parent && !p.parent)) take(a, { parent: a.parent, titleNames: str(a.titleNames, 200).trim() });
+  return out;
+}
 function buildSnapshot() {
   const catalog = {};
-  for (const [id, cat] of Object.entries(S.catalog)) {
+  for (const { id } of channels()) {
+    const cat = S.catalog[id]; if (!cat) continue;
     const videos = {};
     for (const [vid, v] of Object.entries(cat.videos)) videos[vid] = { ...v, d: (v.d || "").slice(0, 300) };
     catalog[id] = { ...cat, videos };
   }
-  return { format: "dept404-catalog", version: 1, exportedAt: Date.now(), catalog, overrides: S.overrides };
+  return { format: "dept404-catalog", version: 2, exportedAt: Date.now(), artists: S.artists, catalog, overrides: S.overrides };
 }
 function cleanSnapshot(snap) {
-  if (!snap || snap.format !== "dept404-catalog" || snap.version !== 1 || !snap.catalog || typeof snap.catalog !== "object") return null;
+  if (!snap || snap.format !== "dept404-catalog" || ![1, 2].includes(snap.version) || !snap.catalog || typeof snap.catalog !== "object") return null;
   const time = v => Number.isFinite(+v) && +v > 0 ? +v : 0;
+  const artists = snap.version === 2 ? cleanArtists(snap.artists) : null; // version 1 files had no channel list
+  if (artists && !artists.length) return null;
   const catalog = {};
-  for (const src of SOURCES) { // only artists listed in SOURCES are accepted
+  for (const src of (artists || S.artists).filter(a => !a.parent)) { // only channels in the list are accepted
     const c = Object.hasOwn(snap.catalog, src.id) ? snap.catalog[src.id] : null;
-    if (!c || c.handle !== src.handle || !c.videos || typeof c.videos !== "object") continue;
+    if (!c || !sameChannel(c.handle, src.channel) || !c.videos || typeof c.videos !== "object") continue;
     const videos = {}, playlists = {}, missing = {}, channelId = str(c.channelId, 40);
     for (const [id, v] of Object.entries(c.videos)) {
       if (!VID_RE.test(id) || !v || typeof v.t !== "string") continue;
@@ -549,27 +718,36 @@ function cleanSnapshot(snap) {
       playlists[id] = { id, title: str(pl.title, 200), count: +pl.count || 0, items: pl.items.filter(x => typeof x === "string" && VID_RE.test(x)) };
     }
     for (const id of Object.keys(c.missing || {})) if (VID_RE.test(id)) missing[id] = 1;
-    if (!Object.keys(videos).length) continue;
-    catalog[src.id] = { handle: src.handle, channelId, channelTitle: str(c.channelTitle, 120), uploadsId: str(c.uploadsId, 40),
+    const info = c.info && typeof c.info === "object"
+      ? { title: str(c.info.title, 120), avatar: safeImg(c.info.avatar), banner: safeImg(c.info.banner), description: str(c.info.description, 1000) } : null;
+    if (!Object.keys(videos).length && !info) continue;
+    catalog[src.id] = { handle: src.channel, channelId, channelTitle: str(c.channelTitle, 120), uploadsId: str(c.uploadsId, 40), info,
       videos, playlists, missing, complete: !!c.complete, syncedAt: time(c.syncedAt), refreshedAt: time(c.refreshedAt) };
   }
-  if (!Object.keys(catalog).length) return null; // nothing usable: never let such a file replace a real catalog
+  if (!artists && !Object.keys(catalog).length) return null; // nothing usable: never let such a file replace a real catalog
   const overrides = {};
   for (const [id, o] of Object.entries(snap.overrides || {})) if (VID_RE.test(id) && Object.hasOwn(CATEGORIES, o?.cat)) overrides[id] = { cat: o.cat };
-  return { catalog, overrides, exportedAt: time(snap.exportedAt) };
+  return { artists, catalog, overrides, exportedAt: time(snap.exportedAt) };
 }
 /* persist=false: visitor view, kept in memory only. persist=true: owner import. */
 function applySnapshot(c, persist) {
-  S.catalog = c.catalog; S.snapshotAt = persist ? 0 : c.exportedAt;
+  // Your own saved channel list wins over the published one while you are only viewing.
+  if (c.artists && (persist || !Array.isArray(store.get("artists", null)))) S.artists = c.artists;
+  const catalog = {};
+  for (const a of channels()) { // an import keeps your saved videos for channels the file doesn't cover
+    const found = [c.catalog[a.id], persist ? S.catalog[a.id] : null].find(x => x && sameChannel(x.handle, a.channel));
+    if (found) catalog[a.id] = found;
+  }
+  S.catalog = catalog; S.snapshotAt = persist ? 0 : c.exportedAt;
   S.overrides = persist ? c.overrides : { ...c.overrides, ...S.overrides }; // when only viewing, your own corrections win
-  if (persist) { save("catalog"); save("overrides"); }
+  if (persist) { save("artists"); save("catalog"); save("overrides"); }
   invalidate();
 }
 /* Called before you change anything while viewing the published file: from then on it is this browser's own
-   catalog, so the corrections that came with it are saved too. */
+   data, so the channel list and corrections that came with it are saved too. */
 function keepSnapshot() {
   if (!S.snapshotAt) return;
-  S.snapshotAt = 0; save("catalog"); save("overrides");
+  S.snapshotAt = 0; save("artists"); save("catalog"); save("overrides");
 }
 let loading = false;
 const hasLocalCatalog = () => Object.values(S.catalog).some(c => Object.keys(c.videos || {}).length);
@@ -578,9 +756,9 @@ async function loadSnapshot() {
     const res = await fetch(CATALOG_FILE, { cache: "no-cache" });
     const clean = res.ok ? cleanSnapshot(await res.json()) : null;
     if (clean) {
-      const old = dropExpired(clean.catalog);
-      if (old.length) S.notice = `The published catalog for ${old.join(", ")} is more than 30 days old, so it is not shown.\nIf this is your site, sync and publish it again.`;
-      if (Object.keys(clean.catalog).length) applySnapshot(clean, false);
+      const old = dropExpired(clean.catalog, clean.artists || S.artists);
+      if (old.length) S.notice = `The published catalog for ${old.join(", ")} is more than 30 days old, so those videos are not shown.\nIf this is your site, sync and publish it again.`;
+      if (clean.artists || Object.keys(clean.catalog).length) applySnapshot(clean, false);
     }
   } catch { /* no published catalog here, which is normal before your first export */ }
   finally { loading = false; route(); }
@@ -619,19 +797,20 @@ const PLAYER_ERRORS = {
   150: "The owner has turned off embedding, so it can only be watched on YouTube.",
   153: "YouTube could not verify this page's address.\nOpen this app from a web address (https:// or http://localhost), not by double-clicking the file."
 };
-/* Watch addresses carry the member page you came from, so the queue stays with that member. */
-const watchLink = (vid, from) => `#/watch/${vid}${ARTISTS.some(a => a.id === from && a.source) ? "/" + from : ""}`;
-let playingFrom = ""; // the artist page whose queue is playing
-/* The play queue: the same artist page and the same category, newest first. */
+/* A watch address can carry where you started (page, group, order), so the queue follows that list. */
+const watchLink = (vid, from) => `#/watch/${vid}${from ? `/${from.artist}/${encodeURIComponent(from.group)}/${from.sort || "latest"}` : ""}`;
+let playing = null; // { artist, group, sort } of the queue being played, or null for the default
+/* Without a starting list, the queue is the same channel and category, newest first. */
 function queueFor(vid) {
-  const lib = buildLibrary(), v = lib.byId.get(vid); if (!v) return { list: [] };
-  const mine = lib.byArtist.get(playingFrom)?.some(x => x.id === vid) ? lib.byArtist.get(playingFrom) : lib.byArtist.get(v.source.id);
-  const list = mine.filter(x => x.category === v.category), i = list.findIndex(x => x.id === vid);
+  const v = buildLibrary().byId.get(vid); if (!v) return { list: [] };
+  let list = playing ? listFor(playing.artist, playing.group, playing.sort) : [];
+  if (!list.some(x => x.id === vid)) list = listFor(v.source.id, v.category);
+  const i = list.findIndex(x => x.id === vid);
   return { list, prev: list[i - 1], next: list[i + 1] };
 }
 function playNext(vid, delay = 0) {
   const { next } = queueFor(vid);
-  if (next && S.settings.autoNext) skipTimer = setTimeout(() => { location.hash = watchLink(next.id, playingFrom); }, delay);
+  if (next && S.settings.autoNext) skipTimer = setTimeout(() => { location.hash = watchLink(next.id, playing); }, delay);
 }
 function showPlayerError(msg, vid, skip = true) {
   const box = $("#player"); if (!box) return;
@@ -658,138 +837,346 @@ async function startPlayer(vid) {
 }
 
 /* ---------- 9. Screens ---------- */
-const PAGE_SIZE = 100;
-let shown = PAGE_SIZE;                 // how many videos a long list currently shows
-let busy = false;                      // true while a sync or refresh is running
-let stopAll = false;                   // set by the Stop button: do not start the next artist
+const FIRST_PAGE = 12, MORE = 48;      // videos shown at first, and added by each "Show more"
+let shown = FIRST_PAGE;
+let busy = false;                      // true while a sync, refresh or channel lookup is running
+let stopAll = false;                   // set by the Stop button: do not start the next channel
+let jobIds = [];                       // which channels the sync log is about
 const heading = t => `<h1>${esc(t)}</h1>`;
 const emptyNote = msg => `<p class="warn">${esc(msg)}</p>`;
 const notice = () => S.notice ? emptyNote(S.notice) : "";
-function videoRow(v, { current = "", edit = false, artist = false, from = "" } = {}) {
+const off = () => busy ? "disabled" : "";
+const artistLink = a => `#/artist/${a.id}`;
+/* YouTube's banner address needs a width added to arrive in a large size. */
+const wide = url => url && !url.includes("=") ? `${url}=w2120` : url || "";
+const avatarOf = a => a.avatarUrl || (a.parent ? "" : S.catalog[a.id]?.info?.avatar || "");
+const picture = (url, cls) => url ? `<img class="${cls}" src="${esc(url)}" alt="">` : "";
+const videoCount = a => buildLibrary().byArtist.get(a.id)?.length || 0;
+const companyNames = () => [...new Set(pageOrder().map(companyOf))];
+
+function videoRow(v, { current = "", edit = false, by = "", artist = false, from = null } = {}) {
   const link = esc(watchLink(v.id, from));
-  const details = [artist ? v.source.name : "", CATEGORIES[v.category], v.pub ? new Date(v.pub).toLocaleDateString() : "", fmtDur(v.dur), v.emb ? "" : "YouTube only"].filter(Boolean).join(" · ");
+  const details = [by || (artist ? v.source.name : ""), v.pub ? ago(v.pub) : "", v.emb ? "" : "YouTube only"].filter(Boolean).join(" · ");
   const auto = edit ? classify(v) : "";
-  const picker = edit ? `<select data-cat="${esc(v.id)}" aria-label="Category for ${esc(v.t)}">${Object.entries(CATEGORIES).map(([k, label]) =>
-    `<option value="${k}" ${v.category === k ? "selected" : ""}>${label}${auto === k ? " (auto)" : ""}</option>`).join("")}</select>` : "";
-  return `<li class="${v.id === current ? "now" : ""}">${v.th ? `<a href="${link}" tabindex="-1"><img loading="lazy" src="${esc(v.th)}" alt=""></a>` : ""}
-    <div class="info"><a href="${link}">${esc(v.t)}</a><div class="muted">${esc(details)}</div></div>${picker}</li>`;
+  const menu = edit ? `<details class="menu"><summary aria-label="Options for ${esc(v.t)}">⋮</summary>
+    <select data-cat="${esc(v.id)}" aria-label="Category for ${esc(v.t)}">${Object.entries(CATEGORIES).map(([k, label]) =>
+      `<option value="${k}" ${v.category === k ? "selected" : ""}>${label}${auto === k ? " (auto)" : ""}</option>`).join("")}</select>
+    <a target="_blank" rel="noopener" href="https://www.youtube.com/watch?v=${esc(v.id)}">Open on YouTube</a></details>` : "";
+  return `<li class="${v.id === current ? "now" : ""}">
+    <a class="thumb" href="${link}" tabindex="-1">${v.th ? `<img loading="lazy" src="${esc(v.th)}" alt="">` : ""}<span class="badge">${CATEGORIES[v.category]}</span>${v.dur ? `<span class="dur">${fmtDur(v.dur)}</span>` : ""}</a>
+    <div class="info"><a href="${link}">${esc(v.t)}</a><div class="muted">${esc(details)}</div></div>${menu}</li>`;
 }
-const videoList = (list, opts) => `<ul class="list">${list.map(v => videoRow(v, opts)).join("")}</ul>`;
+const videoList = (list, opts, layout = "grid") => `<ul class="list ${layout}">${list.map(v => videoRow(v, opts)).join("")}</ul>`;
+const showMore = total => total > shown ? `<button data-act="showmore">Show ${Math.min(MORE, total - shown)} more (${total - shown} left)</button>` : "";
+const people = list => `<div class="people">${list.map(a => `<a href="${artistLink(a)}">${picture(avatarOf(a), "avatar")}<span>${esc(a.name)}</span></a>`).join("")}</div>`;
+
 function viewHome() {
-  const lib = buildLibrary(), companies = [...new Set(SOURCES.map(s => s.company))];
-  const library = companies.map(c => `<h2>${esc(c)}</h2><div class="bar">${ARTISTS.filter(s => s.company === c).map(s =>
-    `<a href="#/artist/${s.id}">${esc(s.name)} (${lib.byArtist.get(s.id).length})</a>`).join("")}</div>`).join("");
-  if (!lib.all.length) return heading("DEPT. 404") + notice() + library + emptyNote(isAdmin()
-    ? "No videos yet.\nOpen Settings and press \"Sync all artists\"."
+  const lib = buildLibrary(), pages = pageOrder();
+  const library = companyNames().map(c => `<h2>${esc(c)}</h2><div class="bar">${pages.filter(a => companyOf(a) === c).map(a =>
+    `<a href="${artistLink(a)}">${esc(a.name)} (${videoCount(a)})</a>`).join("")}</div>`).join("");
+  const followed = pages.filter(a => S.follows.includes(a.id));
+  const top = heading("DEPT. 404") + notice() + (followed.length ? `<h2>Following</h2><div class="bar">${people(followed)}</div>` : "") + library;
+  if (!lib.all.length) return top + emptyNote(!pages.length ? "No channels yet.\nSave your API key in Settings, then add a channel on the Manage channels page." : isAdmin()
+    ? "No videos yet.\nOpen Manage channels and press \"Sync all channels\"."
     : "No videos yet.\nIf this is your site, open Settings, save your YouTube API key, then sync.\nIf you are visiting, the catalog has not been published yet.");
-  const mvs = lib.all.filter(v => v.category === "mv").slice(0, 10);
-  return heading("DEPT. 404") + notice() + library +
-    (mvs.length ? `<h2>Latest music videos</h2>${videoList(mvs, { artist: true })}` : "") +
-    `<h2>Latest uploads</h2>${videoList(lib.all.slice(0, 20), { artist: true })}`;
+  const mvs = lib.all.filter(v => v.category === "mv").slice(0, 8);
+  return top + (mvs.length ? `<h2>Latest music videos</h2>${videoList(mvs, { artist: true })}` : "") +
+    `<h2>Latest uploads</h2>${videoList(lib.all.slice(0, 12), { artist: true })}`;
 }
+function viewArtists(company) {
+  const names = companyNames().filter(c => !company || c === company), pages = pageOrder();
+  return heading(company || "Artists") + (company ? `<p><a href="#/artists">All companies</a></p>` : "") +
+    (names.map(c => `${company ? "" : `<h2><a href="#/artists/${encodeURIComponent(c)}">${esc(c)}</a></h2>`}${people(pages.filter(a => companyOf(a) === c))}`).join("") || emptyNote("No artists here yet."));
+}
+
+/* ----- the channel page ----- */
+/* Related artists are automatic: first the same channel's group and members, then the rest of the company,
+   most recently active first. */
+function relatedTo(artist) {
+  const lib = buildLibrary(), mine = sourceOf(artist).id, newest = a => lib.byArtist.get(a.id)?.[0]?.pub || 0;
+  const others = pageOrder().filter(a => a.id !== artist.id);
+  const family = others.filter(a => sourceOf(a).id === mine);
+  const company = artist.company || sourceOf(artist).company
+    ? others.filter(a => sourceOf(a).id !== mine && companyOf(a) === companyOf(artist)).sort((a, b) => newest(b) - newest(a)) : [];
+  return [...family, ...company];
+}
+const collectionCards = (artist, list) => `<div class="cards">${list.map(c =>
+  `<a href="#/collection/${artist.id}/${encodeURIComponent(c.key)}">${c.cover ? `<span class="thumb"><img loading="lazy" src="${esc(c.cover)}" alt=""></span>` : ""}<b>${esc(c.name)}</b><span class="muted">${c.kind} · ${count(c.videos.length, "video")}</span></a>`).join("")}</div>`;
 const shapeNote = id => isAdmin() && needsShape(id)
-  ? emptyNote("Portrait clips can't all be recognised yet, because some saved videos don't record their shape.\nOpen Settings and press \"Refresh\" for this artist once.") : "";
-function viewArtist(id, wanted) {
-  const artist = ARTISTS.find(a => a.id === id); if (!artist) return notFound();
-  const src = artist.source || artist; // the channel the videos come from
-  const lib = buildLibrary(), mine = lib.byArtist.get(id), cat = Object.hasOwn(CATEGORIES, wanted) ? wanted : "all";
-  const list = cat === "all" ? mine : mine.filter(v => v.category === cat);
-  const link = (key, label, n) => `<a href="#/artist/${id}/${key}">${key === cat ? `<b>${label} (${n})</b>` : `${label} (${n})`}</a>`;
-  const firstMv = mine.find(v => v.category === "mv");
-  const from = artist.source ? ` · Videos from the official ${src.name} channel` : "";
-  const nothing = artist.source && !mine.length
-    ? `No videos found for ${artist.name} yet.\nThey appear here after the ${src.name} channel is synced, when a video title starts with this name.`
-    : "Nothing here yet.";
-  return `${heading(artist.name)}<p class="muted">${esc(artist.company + from)}</p>
-    <div class="bar">${link("all", "All", mine.length)}${Object.entries(CATEGORIES).map(([k, label]) => { const n = mine.filter(v => v.category === k).length; return n || k === cat ? link(k, label, n) : ""; }).join("")}</div>
-    ${shapeNote(src.id)}
-    ${firstMv ? `<p><a href="${esc(watchLink(firstMv.id, id))}">▶ Play music videos from the newest</a></p>` : ""}
-    ${list.length ? videoList(list.slice(0, shown), { edit: isAdmin(), from: id }) : emptyNote(nothing)}
-    ${list.length > shown ? `<button data-act="showmore">Show ${Math.min(PAGE_SIZE, list.length - shown)} more (${list.length - shown} left)</button>` : ""}`;
-}
-function viewWatch(vid, from) {
-  const lib = buildLibrary(), v = lib.byId.get(vid); if (!v) return notFound();
-  const artist = ARTISTS.find(a => a.id === from && lib.byArtist.get(a.id).some(x => x.id === vid)) || v.source;
-  playingFrom = artist.id;
-  const { list, prev, next } = queueFor(vid), i = list.findIndex(x => x.id === vid);
-  setTimeout(() => startPlayer(vid), 0);
-  return `<div class="player" id="player"><div id="yt"></div></div><h1>${esc(v.t)}</h1>
-    <div class="bar">${prev ? `<a href="${esc(watchLink(prev.id, artist.id))}">← Previous</a>` : ""}${next ? `<a href="${esc(watchLink(next.id, artist.id))}">Next →</a>` : ""}
-      <a href="#/artist/${artist.id}/${v.category}">All ${esc(artist.name)}: ${CATEGORIES[v.category]}</a>
-      <label><input type="checkbox" id="autonext" ${S.settings.autoNext ? "checked" : ""}> Play next automatically</label></div>
-    <h2>Queue</h2>${videoList(list.slice(Math.max(0, i - 2), i + 20), { current: vid, from: artist.id })}`;
-}
-function sourceStatus(src) {
+  ? emptyNote("Portrait clips can't all be recognised yet, because some saved videos don't record their shape.\nPress \"Refresh\" for this channel once.") : "";
+const logBox = () => `${busy ? '<div class="bar"><button data-act="stop">Stop</button></div>' : ""}<div class="log" id="synclog" ${S.syncLog.length || busy ? "" : "hidden"}>${esc(S.syncLog.join("\n"))}</div>`;
+/* Sync status and buttons for one channel, used on its page and on the Manage channels page. */
+function channelControls(src) {
   const c = S.catalog[src.id], n = c ? Object.keys(c.videos).length : 0;
   const stale = n && Date.now() - c.refreshedAt > 25 * 864e5;
-  const channel = c?.channelId ? `Connected to <a target="_blank" rel="noopener" href="https://www.youtube.com/channel/${esc(c.channelId)}">${esc(c.channelTitle)}</a> (open it once to confirm it is the official channel)` : `Not connected yet (${esc(src.handle)})`;
-  return `<h2>${esc(src.name)}</h2><p>${channel}<br><span class="muted">${count(n, "video")} · ${c?.syncedAt ? "synced " + ago(c.syncedAt) : "never synced"}${n ? ` · ${c.complete ? "full upload history loaded" : "older videos not loaded yet"} · refreshed ${c.refreshedAt ? ago(c.refreshedAt) : "never"}` : ""}</span></p>
-    ${isAdmin() && stale ? `<p class="warn">These details are getting old.\nYouTube requires stored data to be refreshed or deleted within 30 days.\nPress "Refresh" for this artist.</p>` : ""}
+  const link = c?.channelId ? `Connected to <a target="_blank" rel="noopener" href="https://www.youtube.com/channel/${esc(c.channelId)}">${esc(c.channelTitle)}</a> (open it once to confirm it is the official channel)` : `Not connected yet (${esc(src.channel)})`;
+  return `<p>${link}<br><span class="muted">${count(n, "video")} · ${c?.syncedAt ? "synced " + ago(c.syncedAt) : "never synced"}${n ? ` · ${c.complete ? "full upload history loaded" : "older videos not loaded yet"} · refreshed ${c.refreshedAt ? ago(c.refreshedAt) : "never"}` : ""}</span></p>
+    ${stale ? `<p class="warn">These details are getting old.\nYouTube requires stored data to be refreshed or deleted within 30 days.\nPress "Refresh" for this channel.</p>` : ""}
+    <div class="bar"><button data-act="sync" data-id="${src.id}" ${off()}>Sync new videos</button>
+      ${n && !c.complete ? `<button data-act="older" data-id="${src.id}" ${off()}>Load older</button>` : ""}
+      ${n ? `<button data-act="refresh" data-id="${src.id}" ${off()}>Refresh</button>` : ""}
+      <a href="#/manage/edit/${src.id}">Edit page</a></div>`;
+}
+function viewChannel(id, tab, order) {
+  const artist = artistById(id); if (!artist) return notFound();
+  const src = sourceOf(artist), info = S.catalog[src.id]?.info, mine = buildLibrary().byArtist.get(id) || [];
+  const group = Object.hasOwn(CATEGORIES, tab) ? tab : "all", sort = Object.hasOwn(SORTS, order) ? order : "latest";
+  const list = listFor(id, group, sort), from = { artist: id, group, sort };
+  const banner = artist.bannerUrl || src.bannerUrl || wide(info?.banner);
+  const about = artist.about || (artist.parent ? "" : info?.description || "");
+  const related = relatedTo(artist), collections = collectionsFor(id);
+  const tabLink = (key, label, n) => `<a href="#/artist/${id}/${key}/${sort}">${key === group ? `<b>${label} (${n})</b>` : `${label} (${n})`}</a>`;
+  const nothing = !isAdmin() ? "No videos here yet." : artist.parent
+    ? `No videos found for ${artist.name} yet.\nThey appear here after the ${src.name} channel is synced, when a video title starts with one of: ${artist.titleNames || artist.name}.`
+    : "No videos here yet.\nPress \"Sync new videos\" above.";
+  const facts = [
+    artist.parent ? ["Part of", `<a href="${artistLink(src)}">${esc(src.name)}</a>`] : null,
+    src.company ? ["Company", `<a href="#/artists/${encodeURIComponent(src.company)}">${esc(src.company)}</a>`] : null,
+    artist.debut ? ["Debut", esc(artist.debut)] : null,
+    artist.members ? ["Members", esc(artist.members)] : null
+  ].filter(Boolean);
+  return `<section>${picture(banner, "banner")}
+      <p class="muted">ARTIST PROFILE</p>
+      <div class="who">${picture(avatarOf(artist), "avatar")}${heading(artist.name)}</div>
+      ${artist.tagline ? `<p><i>${esc(artist.tagline)}</i></p>` : ""}${artist.intro ? `<p class="text">${esc(artist.intro)}</p>` : ""}
+      <div class="bar">${list.length ? `<a class="button" href="${esc(watchLink(list[0].id, from))}">▶ Play All</a>` : ""}
+        <button data-act="follow" data-id="${id}" aria-pressed="${S.follows.includes(id)}">${S.follows.includes(id) ? "★ Following" : "☆ Follow"}</button></div>
+    </section>
+    ${isAdmin() && !artist.parent ? `${channelControls(artist)}${busy || jobIds.includes(id) ? logBox() : ""}` : ""}
+    ${isAdmin() && artist.parent ? `<p class="muted">These videos come from the ${esc(src.name)} channel: sync it on <a href="${artistLink(src)}">its page</a>. <a href="#/manage/edit/${id}">Edit page</a></p>` : ""}
     ${shapeNote(src.id)}
-    ${isAdmin() ? `<div class="bar"><button data-act="sync" data-id="${src.id}" ${busy ? "disabled" : ""}>Sync new videos</button>
-      ${n && !c.complete ? `<button data-act="older" data-id="${src.id}" ${busy ? "disabled" : ""}>Load older</button>` : ""}
-      ${n ? `<button data-act="refresh" data-id="${src.id}" ${busy ? "disabled" : ""}>Refresh</button>` : ""}</div>` : ""}`;
+    <div class="channel"><div>
+      <div class="tools"><div class="bar tabs">${tabLink("all", "All", mine.length)}${Object.entries(CATEGORIES).map(([k, label]) => { const n = mine.filter(v => v.category === k).length; return n || k === group ? tabLink(k, label, n) : ""; }).join("")}</div>
+        <select data-sort="${id}/${group}" aria-label="Sort order">${Object.entries(SORTS).map(([k, [label]]) => `<option value="${k}" ${k === sort ? "selected" : ""}>${label}</option>`).join("")}</select></div>
+      ${list.length ? videoList(list.slice(0, shown), { edit: isAdmin(), by: artist.name, from }) : emptyNote(nothing)}
+      ${showMore(list.length)}
+      ${collections.length ? `<h2>More from ${esc(artist.name)}</h2>${collectionCards(artist, collections.slice(0, 3))}${collections.length > 3 ? `<p><a href="#/collections/${id}">View All (${collections.length}) →</a></p>` : ""}` : ""}
+    </div>
+    <aside>
+      ${about || facts.length ? `<div class="side"><h2>About ${esc(artist.name)}</h2>
+        ${about.length > 220 ? `<p class="text">${esc(about.slice(0, 200))}…</p><details><summary>View More</summary><p class="text">${esc(about)}</p></details>` : about ? `<p class="text">${esc(about)}</p>` : ""}
+        ${facts.length ? `<dl>${facts.map(([k, v]) => `<dt class="muted">${k}</dt><dd>${v}</dd>`).join("")}</dl>` : ""}</div>` : ""}
+      ${related.length ? `<div class="side"><h2>Related Artists</h2>${people(related.slice(0, 4))}${related.length > 4 ? `<p><a href="#/artists/${encodeURIComponent(companyOf(artist))}">View All →</a></p>` : ""}</div>` : ""}
+    </aside></div>`;
+}
+function viewCollection(id, key) {
+  const artist = artistById(id), found = artist && collectionsFor(id).find(c => c.key === key);
+  if (!found) return notFound();
+  const from = { artist: id, group: `c:${key}`, sort: "latest" };
+  return `${heading(found.name)}<p class="muted">${found.kind} · ${count(found.videos.length, "video")} · <a href="${artistLink(artist)}">${esc(artist.name)}</a></p>
+    <div class="bar"><a class="button" href="${esc(watchLink(found.videos[0].id, from))}">▶ Play All</a></div>
+    ${videoList(found.videos.slice(0, shown), { edit: isAdmin(), from })}${showMore(found.videos.length)}`;
+}
+function viewCollections(id) {
+  const artist = artistById(id); if (!artist) return notFound();
+  return `${heading(`More from ${artist.name}`)}<p><a href="${artistLink(artist)}">Back to ${esc(artist.name)}</a></p>${collectionCards(artist, collectionsFor(id))}${collectionsFor(id).length ? "" : emptyNote("No groups yet.\nThey appear when at least 3 videos share a release or tour name.")}`;
+}
+function viewWatch(vid, artistId, group, sort) {
+  const v = buildLibrary().byId.get(vid); if (!v) return notFound();
+  const fits = artistById(artistId) && listFor(artistId, group || "all", sort).some(x => x.id === vid);
+  playing = fits ? { artist: artistId, group: group || "all", sort: sort || "latest" } : null;
+  const { list, prev, next } = queueFor(vid), i = list.findIndex(x => x.id === vid);
+  const artist = fits ? artistById(artistId) : v.source, inCollection = playing?.group.startsWith("c:");
+  const part = playing ? playing.group : v.category;
+  const back = inCollection
+    ? `<a href="#/collection/${artist.id}/${encodeURIComponent(part.slice(2))}">${esc(artist.name)}: ${esc(collectionsFor(artist.id).find(c => c.key === part.slice(2)).name)}</a>`
+    : `<a href="#/artist/${artist.id}/${part}">${esc(artist.name)}: ${CATEGORIES[part] || "All"}</a>`;
+  setTimeout(() => startPlayer(vid), 0);
+  return `<div class="player" id="player"><div id="yt"></div></div><h1>${esc(v.t)}</h1>
+    <div class="bar">${prev ? `<a href="${esc(watchLink(prev.id, playing))}">← Previous</a>` : ""}${next ? `<a href="${esc(watchLink(next.id, playing))}">Next →</a>` : ""}
+      ${back}<label><input type="checkbox" id="autonext" ${S.settings.autoNext ? "checked" : ""}> Play next automatically</label></div>
+    <h2>Queue</h2>${videoList(list.slice(Math.max(0, i - 2), i + 20), { current: vid, from: playing }, "queue")}`;
+}
+
+/* ----- managing channels ----- */
+const FIELD_LABELS = { tagline: "Tagline (the headline under the name)", intro: "Short intro (under the tagline)", about: "About text (empty = the channel's YouTube description)",
+  debut: "Debut date", members: "Members", bannerUrl: "Banner image link (https, empty = YouTube banner)", avatarUrl: "Profile image link (https)" };
+const input = (name, label, value = "", extra = "") => `<label class="field">${label}<input name="${name}" value="${esc(value)}" ${extra}></label>`;
+const area = (name, label, value = "") => `<label class="field">${label}<textarea name="${name}" rows="3">${esc(value)}</textarea></label>`;
+const profileFields = a => Object.entries(FIELD_LABELS).map(([k, label]) => k === "intro" || k === "about" ? area(k, label, a[k]) : input(k, label, a[k])).join("");
+const companyField = value => input("company", "Company", value, 'list="companies"') +
+  `<datalist id="companies">${[...new Set(channels().map(a => a.company).filter(Boolean))].map(c => `<option value="${esc(c)}"></option>`).join("")}</datalist>`;
+const parentField = value => `<label class="field">Which channel are the videos on?<select name="parent">${channels().map(c => `<option value="${c.id}" ${c.id === value ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></label>`;
+const namesField = value => input("titleNames", "Names that their video titles start with (separate with commas)", value, 'placeholder="EUN JIWON, 은지원"');
+const needKey = () => heading("Manage channels") + emptyNote("This page is only available in the browser that holds your API key.\nOpen Settings and save your key first.");
+
+function viewManage() {
+  if (!isAdmin()) return needKey();
+  return `${heading("Manage channels")}${notice()}
+    <p class="muted">Your channel list is saved only in this browser. After changes, export a backup from <a href="#/settings">Settings</a>.</p>
+    <div class="bar"><button data-act="syncall" ${off()}>Sync all channels</button><button data-act="refreshall" ${off()}>Refresh all</button></div>${logBox()}
+    <form data-form="add"><fieldset ${off()}><legend>Add a channel</legend>
+      ${input("channel", "Channel link, @handle or channel ID", "", 'required placeholder="https://www.youtube.com/@..."')}
+      ${input("name", "Name (empty = the channel's name)")}${companyField("")}
+      <details><summary>Page details (optional, you can add them later)</summary>${profileFields({})}</details>
+      <p><button>Add channel</button></p></fieldset></form>
+    ${channels().length ? `<form data-form="member"><fieldset ${off()}><legend>Add a member page (solo videos on a group's channel)</legend>
+      ${parentField("")}${input("name", "Member's name", "", "required")}${namesField("")}<p><button>Add member page</button></p></fieldset></form>` : ""}
+    ${channels().map(c => `<h2><a href="${artistLink(c)}">${esc(c.name)}</a></h2><p class="muted">${esc(c.company || "No company set")}</p>${channelControls(c)}
+      <div class="bar"><button data-act="remove" data-id="${c.id}" ${off()}>Remove channel</button></div>
+      ${membersOf(c.id).map(m => `<div class="bar">Member page: <a href="${artistLink(m)}">${esc(m.name)}</a> (${count(videoCount(m), "video")}) <a href="#/manage/edit/${m.id}">Edit page</a><button data-act="remove" data-id="${m.id}" ${off()}>Remove</button></div>`).join("")}`).join("")}`;
+}
+function viewEdit(id) {
+  if (!isAdmin()) return needKey();
+  const a = artistById(id); if (!a) return notFound();
+  return `${heading(`Edit ${a.name}`)}
+    <form data-form="edit" data-id="${id}"><fieldset ${off()}>
+      ${input("name", "Name", a.name, "required")}
+      ${a.parent ? parentField(a.parent) + namesField(a.titleNames) : input("channel", "Channel link, @handle or channel ID", a.channel, "required") + companyField(a.company)}
+      ${profileFields(a)}
+      <p><button>Save</button> <a href="#/manage">Cancel</a></p></fieldset></form>`;
 }
 function viewSettings() {
-  const off = busy ? "disabled" : "";
   return `${heading("Settings")}${notice()}
     <p>YouTube API key (saved only in this browser)</p>
-    <div class="bar"><input id="key" type="password" autocomplete="off" aria-label="YouTube API key" value="${esc(S.settings.apiKey)}" placeholder="AIza..."><button data-act="savekey" ${off}>Save key</button></div>
-    ${isAdmin() ? `<div class="bar"><button data-act="syncall" ${off}>Sync all artists</button><button data-act="refreshall" ${off}>Refresh all</button>${busy ? '<button data-act="stop">Stop</button>' : ""}</div>
-      <div class="log" id="synclog" ${S.syncLog.length || busy ? "" : "hidden"}>${esc(S.syncLog.join("\n"))}</div>` : ""}
-    ${SOURCES.map(sourceStatus).join("")}
-    ${isAdmin() ? `<h2>Publish and backup</h2><div class="bar"><button data-act="export" ${off}>Export ${CATALOG_FILE}</button><button data-act="import" ${off}>Import a catalog file</button><button data-act="clear" ${off}>Clear saved catalog</button></div>
+    <div class="bar"><input id="key" type="password" autocomplete="off" aria-label="YouTube API key" value="${esc(S.settings.apiKey)}" placeholder="AIza..."><button data-act="savekey" ${off()}>Save key</button></div>
+    ${isAdmin() ? `<p><a class="button" href="#/manage">Manage channels →</a></p>
+      <h2>Publish and backup</h2><p class="muted">The file holds your channel list, page details, videos and category corrections. It never holds your API key.</p>
+      <div class="bar"><button data-act="export" ${off()}>Export ${CATALOG_FILE}</button><button data-act="import" ${off()}>Import a catalog file</button><button data-act="clear" ${off()}>Clear saved videos</button></div>
       <input type="file" id="snapfile" accept=".json,application/json" hidden>` : ""}`;
 }
 const notFound = () => heading("Page not found") + `<p><a href="#/">Back home</a></p>`;
 
-/* ---------- 10. Router and events ---------- */
-let lastPath = "";
+/* ---------- 10. Router, channel changes and events ---------- */
+let lastPath = "", lastPlace = "";
+const decode = s => { try { return decodeURIComponent(s); } catch { return s; } };
 function route() {
   destroyPlayer();
-  const path = location.hash || "#/", [page, a, b] = path.slice(2).split("/");
-  if (path !== lastPath) { shown = PAGE_SIZE; lastPath = path; scrollTo(0, 0); }
-  $("#nav").innerHTML = `<a href="#/"><b>DEPT. 404</b></a>${ARTISTS.map(s => `<a href="#/artist/${s.id}">${esc(s.name)}</a>`).join("")}<a href="#/settings">Settings</a>`;
+  const path = location.hash || "#/", [page, a, b, c, d] = path.slice(2).split("/").map(decode);
+  const place = page === "artist" ? `artist/${a}` : path; // switching tabs on a channel page keeps your place
+  if (path !== lastPath) shown = FIRST_PAGE;
+  if (place !== lastPlace) scrollTo(0, 0);
+  lastPath = path; lastPlace = place;
+  $("#nav").innerHTML = `<a href="#/"><b>DEPT. 404</b></a><a href="#/artists">Artists</a><a href="#/settings">Settings</a>${isAdmin() ? '<a href="#/manage">Manage channels</a>' : ""}`;
   if (loading) { $("#app").innerHTML = "<p>Loading the catalog...</p>"; return; }
+  const screens = {
+    "": viewHome, artists: () => viewArtists(a), artist: () => viewChannel(a, b, c), collection: () => viewCollection(a, b), collections: () => viewCollections(a),
+    watch: () => viewWatch(a, b, c, d), manage: () => a === "edit" ? viewEdit(b) : viewManage(), settings: viewSettings
+  };
   try {
-    $("#app").innerHTML = !page ? viewHome() : page === "artist" ? viewArtist(a, b) : page === "watch" ? viewWatch(a, b) : page === "settings" ? viewSettings() : notFound();
+    $("#app").innerHTML = Object.hasOwn(screens, page || "") ? screens[page || ""]() : notFound();
   } catch (e) { console.error(e); $("#app").innerHTML = emptyNote("This page could not be displayed.\nGo back home and try again."); }
   $("#snapnote").textContent = S.snapshotAt ? `Catalog published ${new Date(S.snapshotAt).toLocaleDateString()}.` : "";
 }
 const rerender = () => { const y = scrollY; route(); scrollTo(0, y); };
-const refreshSettingsScreen = () => { if (location.hash === "#/settings") rerender(); }; // never redraws the player page
-/* Runs a sync or refresh for one or several artists, one after another, into one log. */
-const STOP_EVERYTHING = ["cancelled", "quota", "nokey", "key", "forbidden"]; // no point trying the next artist after these
+const unlockForms = () => document.querySelectorAll("form[data-form] fieldset").forEach(box => box.disabled = busy);
+// Redraws pages that show sync status. Never the player, and never an edit form you may be typing in.
+const refreshJobScreen = () => { if (/^#\/(settings|manage$|artist\/)/.test(location.hash)) rerender(); else unlockForms(); };
+/* Runs a sync or refresh for one or several channels, one after another, into one log. */
+const STOP_EVERYTHING = ["cancelled", "quota", "nokey", "key", "forbidden"]; // no point trying the next channel after these
 async function runJob(sources, job) {
   if (busy) return;
-  busy = true; stopAll = false; S.syncLog = []; S.notice = ""; keepSnapshot(); refreshSettingsScreen();
+  busy = true; stopAll = false; S.syncLog = []; S.notice = ""; jobIds = sources.map(s => s.id); keepSnapshot(); refreshJobScreen();
   try {
     for (const src of sources) {
       log(`== ${src.name} ==`);
       if (STOP_EVERYTHING.includes(await job(src)) || stopAll) break;
     }
-  } finally { busy = false; refreshSettingsScreen(); }
+  } finally { busy = false; refreshJobScreen(); }
+}
+/* A short permanent id made from the name. */
+function newId(name) {
+  const base = name.normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, "").slice(0, 30) || "artist";
+  let id = base, n = 2;
+  while (artistById(id) || S.catalog[id] || badKey(id)) id = base + n++;
+  return id;
+}
+function saveArtists() { keepSnapshot(); S.artists = cleanArtists(S.artists); save("artists"); invalidate(); }
+/* The new page can show YouTube's name and pictures before the first sync. */
+const startCatalog = (record, ch) => ({ ...newCatalog(record), channelId: ch.id, channelTitle: ch.snippet.title,
+  uploadsId: ch.contentDetails.relatedPlaylists.uploads, info: channelInfo(ch), refreshedAt: Date.now() });
+/* Asks YouTube about a pasted channel before anything is changed, so a mistyped link never creates an empty
+   page or removes saved videos. Returns nothing (after saying why) if the channel can't be used. */
+async function checkNewChannel(ref, ownId = "") {
+  const used = a => { toast(`That channel is already added as "${a.name}".\nNothing was changed.`); };
+  const dup = channels().find(a => a.id !== ownId && sameChannel(a.channel, ref.channelId || ref.handle)); if (dup) return used(dup);
+  busy = true; cancelSync = false; unlockForms();
+  try {
+    const ch = await findChannel(ref);
+    const twin = channels().find(a => a.id !== ownId && S.catalog[a.id]?.channelId === ch.id); // the same channel written another way
+    return twin ? used(twin) : ch;
+  } catch (e) { toast(e.message); }
+  finally { busy = false; unlockForms(); }
+}
+async function addChannel(fields) {
+  const ref = parseChannelRef(fields.channel);
+  if (!ref) return toast("That isn't a channel link, @handle or channel ID.\nExample: https://www.youtube.com/@TREASURE");
+  const ch = await checkNewChannel(ref); if (!ch) return;
+  const name = fields.name.trim() || ch.snippet.title;
+  const record = cleanArtists([{ ...fields, id: newId(name), name, channel: ref.channelId || ref.handle }])[0];
+  if (!record) return toast("That channel could not be added.\nGive it a name and try again.");
+  keepSnapshot(); S.artists.push(record); S.catalog[record.id] = startCatalog(record, ch);
+  saveArtists(); save("catalog");
+  location.hash = artistLink(record); toast(`${record.name} was added.\nPress "Sync new videos" to load its videos.`);
+}
+function addMember(fields) {
+  const name = fields.name.trim(), parent = artistById(fields.parent);
+  if (!name || !parent) return toast("Choose a channel and enter the member's name.");
+  const record = { ...fields, id: newId(name), name };
+  S.artists.push(record); saveArtists(); location.hash = artistLink(record);
+}
+async function saveEdit(id, fields) {
+  const old = artistById(id);
+  if (!old || !fields.name.trim()) return toast("Please enter a name.");
+  const record = { ...fields, id };
+  if (["bannerUrl", "avatarUrl"].some(k => fields[k].trim() && !safeHttps(fields[k]))) return toast("Image links must start with https://\nNothing was changed.");
+  if (!old.parent) {
+    const ref = parseChannelRef(fields.channel);
+    if (!ref) return toast("That isn't a channel link, @handle or channel ID.\nNothing was changed.");
+    record.channel = ref.channelId || ref.handle;
+    if (!sameChannel(record.channel, old.channel)) {
+      const ch = await checkNewChannel(ref, id); if (!ch) return;
+      if (S.catalog[id]?.channelId !== ch.id) { // not just another way of writing the same channel
+        if (!confirm(`Point ${old.name} at a different channel?\nIts saved videos are removed from this browser, and you will need to sync again.`)) return;
+        keepSnapshot(); S.catalog[id] = startCatalog(record, ch); save("catalog");
+      } else { S.catalog[id].handle = record.channel; save("catalog"); }
+    }
+  }
+  S.artists[S.artists.findIndex(a => a.id === id)] = record; saveArtists(); location.hash = artistLink(record);
+}
+function removeArtist(id) {
+  const a = artistById(id); if (!a || busy) return;
+  const members = membersOf(id), n = Object.keys(S.catalog[id]?.videos || {}).length;
+  const what = a.parent ? "Only this page is removed. The videos stay on the group's channel."
+    : `Its page, its ${count(n, "saved video")}${members.length ? ` and the member page(s) ${members.map(m => m.name).join(", ")}` : ""} are removed from this browser.`;
+  if (!confirm(`Remove ${a.name}?\n${what}`)) return;
+  keepSnapshot();
+  const gone = [id, ...members.map(m => m.id)];
+  S.artists = S.artists.filter(x => !gone.includes(x.id));
+  S.follows = S.follows.filter(x => !gone.includes(x)); save("follows");
+  delete S.catalog[id]; save("catalog"); saveArtists(); rerender(); toast(`${a.name} was removed.`);
 }
 document.addEventListener("click", e => {
   const el = e.target.closest("[data-act]"); if (!el) return;
-  const { act, id } = el.dataset, one = SOURCES.filter(s => s.id === id);
+  const { act, id } = el.dataset, one = channels().filter(s => s.id === id);
   if (act === "stop") { stopAll = cancelSync = true; el.disabled = true; toast("Stopping.\nEverything saved so far is kept."); }
   else if (act === "sync") runJob(one, syncSource);
   else if (act === "older") runJob(one, src => syncSource(src, { older: true }));
   else if (act === "refresh") runJob(one, refreshSource);
-  else if (act === "syncall") runJob(SOURCES, syncSource);
-  else if (act === "refreshall") runJob(SOURCES, refreshSource);
-  else if (act === "showmore") { shown += PAGE_SIZE; rerender(); }
+  else if (act === "syncall") runJob(channels(), syncSource);
+  else if (act === "refreshall") runJob(channels(), refreshSource);
+  else if (act === "showmore") { shown += MORE; rerender(); }
+  else if (act === "follow") { S.follows = S.follows.includes(id) ? S.follows.filter(x => x !== id) : [...S.follows, id]; save("follows"); rerender(); }
+  else if (act === "remove") removeArtist(id);
   else if (act === "savekey") { S.settings.apiKey = $("#key").value.trim(); save("settings"); rerender(); toast(S.settings.apiKey ? "API key saved in this browser." : "API key removed from this browser."); }
   else if (act === "export") { downloadJson(buildSnapshot(), CATALOG_FILE, false); toast(`Saved ${CATALOG_FILE}.\nPut it next to this page on your website, and visitors will see your catalog.`); }
   else if (act === "import") $("#snapfile").click();
-  else if (act === "clear" && confirm("Remove the saved catalog from this browser?\nYou will need to sync again. Your category corrections are kept.")) {
+  else if (act === "clear" && confirm("Remove the saved videos from this browser?\nYou will need to sync again. Your channel list, page details and category corrections are kept.")) {
     S.catalog = {}; S.snapshotAt = 0; save("catalog"); invalidate(); S.syncLog = []; rerender();
   }
+});
+document.addEventListener("submit", e => {
+  const form = e.target; if (!form.dataset.form) return;
+  e.preventDefault(); if (busy) return;
+  const fields = Object.fromEntries(new FormData(form));
+  if (form.dataset.form === "add") addChannel(fields);
+  else if (form.dataset.form === "member") addMember(fields);
+  else saveEdit(form.dataset.id, fields);
 });
 document.addEventListener("change", async e => {
   const el = e.target;
   if (el.id === "autonext") { S.settings.autoNext = el.checked; save("settings"); if (!el.checked) clearTimeout(skipTimer); }
+  else if (el.dataset.sort) location.hash = `#/artist/${el.dataset.sort}/${el.value}`;
   else if (el.dataset.cat) {
     const vid = el.dataset.cat, v = buildLibrary().byId.get(vid); if (!v) return;
     if (el.value === classify(v)) delete S.overrides[vid]; else S.overrides[vid] = { cat: el.value }; // choosing the automatic one removes the correction
@@ -799,13 +1186,15 @@ document.addEventListener("change", async e => {
     let clean = null;
     try { clean = cleanSnapshot(JSON.parse(await file.text())); } catch { /* reported just below */ }
     if (!clean) return toast(`That file isn't a usable catalog export.\nChoose a ${CATALOG_FILE} made with the Export button.`);
-    const old = dropExpired(clean.catalog);
-    if (!Object.keys(clean.catalog).length) return toast("Everything in that file is more than 30 days old, so it was not imported.\nYouTube's rules don't allow keeping it. Sync again instead.");
-    if (!confirm("Replace this browser's catalog and category corrections with the file's contents?")) return;
-    S.notice = old.length ? `Not imported, because it is more than 30 days old: ${old.join(", ")}.` : "";
+    const old = dropExpired(clean.catalog, clean.artists || S.artists);
+    if (!clean.artists && !Object.keys(clean.catalog).length) return toast("Everything in that file is more than 30 days old, so it was not imported.\nYouTube's rules don't allow keeping it. Sync again instead.");
+    if (!confirm(`Replace this browser's ${clean.artists ? "channel list and " : ""}category corrections with the file's contents?\nSaved videos are replaced for the channels the file covers.`)) return;
+    S.notice = old.length ? `The videos for ${old.join(", ")} in that file are more than 30 days old, so they were not imported.\n${clean.artists ? "Channel list, page details and corrections" : "Corrections"} were imported.` : "";
     applySnapshot(clean, true); rerender(); toast("Catalog imported.");
   }
 });
+// A picture that cannot load is removed instead of leaving a broken box.
+document.addEventListener("error", e => { if (e.target.matches?.("img.banner, img.avatar")) e.target.remove(); }, true);
 addEventListener("hashchange", route);
 
 loading = true; route(); // shows "Loading the catalog..." until storage is ready
