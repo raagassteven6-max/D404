@@ -59,18 +59,34 @@ const SOURCES = [
   { id: "bigbang",     name: "BIGBANG",     company: "YG Entertainment", handle: "@BIGBANG" },
   { id: "babymonster", name: "BABYMONSTER", company: "YG Entertainment", handle: "@BABYMONSTER" }
 ];
-/* Category rules read the video title. They are checked from top to bottom and the first match wins,
-   which is why "behind" comes before "mv": an "M/V MAKING FILM" is behind-the-scenes.
-   Changing a rule re-sorts everything immediately. No new sync is needed. */
+/* A "short" is a portrait (taller than wide) clip of 3 minutes or less, or anything the channel tagged #shorts. */
+const SHORT_LIMIT = 180; // seconds
+const isShort = v => /#shorts\b/i.test(v.t) || (v.tall === 1 && v.dur <= SHORT_LIMIT);
+/* Category rules are checked from top to bottom and the first match wins. Most read the title (hashtags ignored).
+   The order matters:
+   - "behind" comes before "mv", because an "M/V MAKING FILM" is behind-the-scenes.
+   - "highlight" comes before "short", so a portrait highlight clip stays with the highlights.
+   - "japanese" comes before "shortver", so a "Japanese Short Ver." is filed as Japanese. Swap the two lines to change that.
+   - "mv" comes late, so only full, original music videos are left for it.
+   Changing a title rule re-sorts everything immediately. No new sync is needed. */
 const RULES = [
   ["behind",      /\b(behind|making|reaction)\b/i],
   ["teaser",      /\b(teaser|spot|concept film|announcement|d-\d+)\b/i],
+  ["solo",        /\bsolo clips?\b/i],
+  ["hits",        /\bhits?\s+[\d.,]+\s*(million|billion|[mb]\b)|\bhits?\b.*\bviews\b/i],
+  ["highlight",   /\bhighlight\s*clips?\b|\bm\/?v highlights?\b/i],
+  ["short",       isShort],
+  ["japanese",    /\b(jp|jpn|japanese)[\s._-]*((short|full)[\s._-]*)?ver(sion)?\b/i],
+  ["shortver",    /\bshort[\s._-]*ver(sion)?\b/i],
+  ["audio",       /\bofficial audio\b|[(\[]\s*audio\s*[)\]]/i],
   ["performance", /\b(dance practice|performance video|live clip|stage)\b/i],
   ["mv",          /\bm\/?v\b/i],
   ["variety",     /\b(house|vlog)\b/i]
 ];
 const CATEGORIES = { // also the order of the category links on an artist page
-  mv: "Music videos", performance: "Performances", teaser: "Teasers", behind: "Behind the scenes", variety: "Variety", other: "Other"
+  mv: "Music videos", japanese: "Japanese versions", shortver: "Short versions", audio: "Audio",
+  performance: "Performances", highlight: "Highlight clips", solo: "Solo clips", short: "Shorts (portrait)",
+  hits: "Hits (view milestones)", teaser: "Teasers", behind: "Behind the scenes", variety: "Variety", other: "Other"
 };
 const CATALOG_FILE = "dept404-catalog.json"; // the published file visitors load, kept next to this page
 
@@ -244,6 +260,7 @@ function compactVideo(v) {
     dur: isoToSec(v.contentDetails?.duration), emb: v.status?.embeddable !== false,
     priv: v.status?.privacyStatus || "public", vc: +v.statistics?.viewCount || 0,
     ch: v.snippet?.channelId || "",  // which channel uploaded it
+    tall: +v.player?.embedHeight > +v.player?.embedWidth ? 1 : 0, // 1 = portrait: YouTube sizes its embed code to the video's shape
     at: addStamp || Date.now()       // when it was first added here
   };
 }
@@ -251,7 +268,7 @@ async function fetchVideos(ids) {
   const out = [];
   for (let i = 0; i < ids.length; i += 50) {
     if (cancelSync) throw new ApiError("Stopped.", "cancelled"); // Stop works between groups too
-    const r = await yt("videos", { part: "snippet,contentDetails,status,statistics", id: ids.slice(i, i + 50).join(","), maxResults: 50 });
+    const r = await yt("videos", { part: "snippet,contentDetails,status,statistics,player", maxHeight: 720, id: ids.slice(i, i + 50).join(","), maxResults: 50 });
     out.push(...(r.items || []).map(compactVideo));
   }
   return out;
@@ -460,14 +477,20 @@ async function refreshSource(src) {
 }
 
 /* ---------- 6. Sorting: which category is a video? ---------- */
-const classify = title => (RULES.find(([, pattern]) => pattern.test(title)) || ["other"])[0];
+function classify(v) {
+  const words = v.t.replace(/#[^\s#]+/g, " "); // hashtags such as "#MV" are labels, not what the video is
+  const rule = RULES.find(([, test]) => typeof test === "function" ? test(v) : test.test(words));
+  return rule ? rule[0] : "other";
+}
+/* Videos saved by the first version of this app don't say whether they are portrait. */
+const needsShape = id => Object.values(S.catalog[id]?.videos || {}).some(v => v.tall === undefined);
 /* The artist comes from the channel. The category comes from your correction if there is one, otherwise from the rules. */
 function buildLibrary() {
   if (libCache) return libCache;
   const all = [], byArtist = new Map(), byId = new Map();
   for (const src of SOURCES) {
     const list = Object.values(S.catalog[src.id]?.videos || {}).filter(v => v.priv !== "private")
-      .map(v => ({ ...v, source: src, category: S.overrides[v.id]?.cat || classify(v.t) }))
+      .map(v => ({ ...v, source: src, category: S.overrides[v.id]?.cat || classify(v) }))
       .sort((a, b) => b.pub - a.pub);
     byArtist.set(src.id, list);
     list.forEach(v => { all.push(v); byId.set(v.id, v); });
@@ -506,7 +529,8 @@ function cleanSnapshot(snap) {
       if (!VID_RE.test(id) || !v || typeof v.t !== "string") continue;
       if (!channelId || v.ch !== channelId) continue; // a video from another channel does not belong to this artist
       videos[id] = { id, t: str(v.t, 300), d: str(v.d, 400), th: safeImg(v.th), pub: time(v.pub), dur: time(v.dur), emb: v.emb !== false,
-        priv: ["public", "unlisted", "private"].includes(v.priv) ? v.priv : "public", vc: time(v.vc), ch: channelId, at: time(v.at), ...(v.up && { up: 1 }) };
+        priv: ["public", "unlisted", "private"].includes(v.priv) ? v.priv : "public", vc: time(v.vc), ch: channelId, at: time(v.at), ...(v.up && { up: 1 }),
+        ...((v.tall === 0 || v.tall === 1) && { tall: v.tall }) };
     }
     for (const [id, pl] of Object.entries(c.playlists || {})) {
       if (badKey(id) || !pl || typeof pl.title !== "string" || !Array.isArray(pl.items)) continue;
@@ -627,8 +651,9 @@ const emptyNote = msg => `<p class="warn">${esc(msg)}</p>`;
 const notice = () => S.notice ? emptyNote(S.notice) : "";
 function videoRow(v, { current = "", edit = false, artist = false } = {}) {
   const details = [artist ? v.source.name : "", CATEGORIES[v.category], v.pub ? new Date(v.pub).toLocaleDateString() : "", fmtDur(v.dur), v.emb ? "" : "YouTube only"].filter(Boolean).join(" · ");
+  const auto = edit ? classify(v) : "";
   const picker = edit ? `<select data-cat="${esc(v.id)}" aria-label="Category for ${esc(v.t)}">${Object.entries(CATEGORIES).map(([k, label]) =>
-    `<option value="${k}" ${v.category === k ? "selected" : ""}>${label}${classify(v.t) === k ? " (auto)" : ""}</option>`).join("")}</select>` : "";
+    `<option value="${k}" ${v.category === k ? "selected" : ""}>${label}${auto === k ? " (auto)" : ""}</option>`).join("")}</select>` : "";
   return `<li class="${v.id === current ? "now" : ""}">${v.th ? `<a href="#/watch/${esc(v.id)}" tabindex="-1"><img loading="lazy" src="${esc(v.th)}" alt=""></a>` : ""}
     <div class="info"><a href="#/watch/${esc(v.id)}">${esc(v.t)}</a><div class="muted">${esc(details)}</div></div>${picker}</li>`;
 }
@@ -645,6 +670,8 @@ function viewHome() {
     (mvs.length ? `<h2>Latest music videos</h2>${videoList(mvs, { artist: true })}` : "") +
     `<h2>Latest uploads</h2>${videoList(lib.all.slice(0, 20), { artist: true })}`;
 }
+const shapeNote = id => isAdmin() && needsShape(id)
+  ? emptyNote("Portrait clips can't all be recognised yet, because some saved videos don't record their shape.\nOpen Settings and press \"Refresh\" for this artist once.") : "";
 function viewArtist(id, wanted) {
   const src = SOURCES.find(s => s.id === id); if (!src) return notFound();
   const lib = buildLibrary(), mine = lib.byArtist.get(id), cat = Object.hasOwn(CATEGORIES, wanted) ? wanted : "all";
@@ -652,7 +679,8 @@ function viewArtist(id, wanted) {
   const link = (key, label, n) => `<a href="#/artist/${id}/${key}">${key === cat ? `<b>${label} (${n})</b>` : `${label} (${n})`}</a>`;
   const firstMv = mine.find(v => v.category === "mv");
   return `${heading(src.name)}<p class="muted">${esc(src.company)}</p>
-    <div class="bar">${link("all", "All", mine.length)}${Object.entries(CATEGORIES).map(([k, label]) => link(k, label, mine.filter(v => v.category === k).length)).join("")}</div>
+    <div class="bar">${link("all", "All", mine.length)}${Object.entries(CATEGORIES).map(([k, label]) => { const n = mine.filter(v => v.category === k).length; return n || k === cat ? link(k, label, n) : ""; }).join("")}</div>
+    ${shapeNote(id)}
     ${firstMv ? `<p><a href="#/watch/${esc(firstMv.id)}">▶ Play music videos from the newest</a></p>` : ""}
     ${list.length ? videoList(list.slice(0, shown), { edit: isAdmin() }) : emptyNote("Nothing here yet.")}
     ${list.length > shown ? `<button data-act="showmore">Show ${Math.min(PAGE_SIZE, list.length - shown)} more (${list.length - shown} left)</button>` : ""}`;
@@ -673,6 +701,7 @@ function sourceStatus(src) {
   const channel = c?.channelId ? `Connected to <a target="_blank" rel="noopener" href="https://www.youtube.com/channel/${esc(c.channelId)}">${esc(c.channelTitle)}</a> (open it once to confirm it is the official channel)` : `Not connected yet (${esc(src.handle)})`;
   return `<h2>${esc(src.name)}</h2><p>${channel}<br><span class="muted">${count(n, "video")} · ${c?.syncedAt ? "synced " + ago(c.syncedAt) : "never synced"}${n ? ` · ${c.complete ? "full upload history loaded" : "older videos not loaded yet"} · refreshed ${c.refreshedAt ? ago(c.refreshedAt) : "never"}` : ""}</span></p>
     ${isAdmin() && stale ? `<p class="warn">These details are getting old.\nYouTube requires stored data to be refreshed or deleted within 30 days.\nPress "Refresh" for this artist.</p>` : ""}
+    ${shapeNote(src.id)}
     ${isAdmin() ? `<div class="bar"><button data-act="sync" data-id="${src.id}" ${busy ? "disabled" : ""}>Sync new videos</button>
       ${n && !c.complete ? `<button data-act="older" data-id="${src.id}" ${busy ? "disabled" : ""}>Load older</button>` : ""}
       ${n ? `<button data-act="refresh" data-id="${src.id}" ${busy ? "disabled" : ""}>Refresh</button>` : ""}</div>` : ""}`;
@@ -739,7 +768,7 @@ document.addEventListener("change", async e => {
   if (el.id === "autonext") { S.settings.autoNext = el.checked; save("settings"); if (!el.checked) clearTimeout(skipTimer); }
   else if (el.dataset.cat) {
     const vid = el.dataset.cat, v = buildLibrary().byId.get(vid); if (!v) return;
-    if (el.value === classify(v.t)) delete S.overrides[vid]; else S.overrides[vid] = { cat: el.value }; // choosing the automatic one removes the correction
+    if (el.value === classify(v)) delete S.overrides[vid]; else S.overrides[vid] = { cat: el.value }; // choosing the automatic one removes the correction
     save("overrides"); keepSnapshot(); invalidate(); rerender();
   } else if (el.id === "snapfile") {
     const file = el.files?.[0]; el.value = ""; if (!file || busy) return;
