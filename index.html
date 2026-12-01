@@ -1,0 +1,765 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DEPT. 404</title>
+<style>
+/* Bare layout only. The real UI design comes later and can replace this whole block. */
+:root { color-scheme: light dark; }
+body { margin: 0 auto; max-width: 960px; padding: 16px; font: 15px/1.5 system-ui, sans-serif; }
+nav, .bar { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: 10px 0; }
+h1 { font-size: 22px; } h2 { font-size: 17px; margin-top: 28px; }
+.list { list-style: none; padding: 0; }
+.list li { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; padding: 8px 0; border-bottom: 1px solid #8884; }
+.list li.now { background: #8882; }
+.list img { width: 120px; aspect-ratio: 16 / 9; object-fit: cover; }
+.list .info { flex: 1; min-width: 160px; }
+.muted { opacity: .7; font-size: 13px; }
+.player { position: relative; width: 100%; aspect-ratio: 16 / 9; min-height: 200px; background: #000; }
+.player > div, .player iframe { position: absolute; inset: 0; width: 100%; height: 100%; }
+.player .perror { background: #222; color: #fff; display: grid; place-content: center; text-align: center; padding: 12px; }
+.perror a { color: #fff; }
+button, select, input { font: inherit; padding: 5px 10px; }
+.warn { border-left: 4px solid #d98200; padding-left: 10px; white-space: pre-line; }
+.log { white-space: pre-wrap; font: 12px/1.6 ui-monospace, monospace; border: 1px solid #8884; padding: 10px; max-height: 280px; overflow: auto; }
+footer { margin-top: 48px; border-top: 1px solid #8884; padding-top: 12px; font-size: 13px; }
+#toast { position: fixed; left: 16px; right: 16px; bottom: 16px; max-width: 520px; margin: auto; background: #222; color: #fff; padding: 12px 16px; border-radius: 8px; white-space: pre-line; display: none; }
+#toast.on { display: block; }
+</style>
+</head>
+<body>
+<nav id="nav" aria-label="Main"></nav>
+<main id="app"></main>
+<footer>
+  <p>DEPT. 404 is a personal project. All video is streamed from YouTube channels through the YouTube player and is not hosted here.</p>
+  <p>This site uses <a href="https://developers.google.com/youtube/terms/api-services-terms-of-service" target="_blank" rel="noopener">YouTube API Services</a> ·
+    <a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener">YouTube Terms of Service</a> ·
+    <a href="https://policies.google.com/privacy" target="_blank" rel="noopener">Google Privacy Policy</a></p>
+  <p id="snapnote" class="muted"></p>
+  <p>&copy; 2026 All rights reserved. Developed by Steven Edward R.</p>
+</footer>
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script>
+"use strict";
+/* ==========================================================================
+   DEPT. 404 — single-file K-pop hub for official YouTube channels.
+   Built on MyCorner's engine.
+   Sections: 1 settings you may edit · 2 helpers · 3 state · 4 YouTube API
+   · 5 sync · 6 sorting · 7 published catalog · 8 player · 9 screens
+   · 10 router and events
+   ========================================================================== */
+
+/* ---------- 1. Settings you may edit ---------- */
+/* One entry per artist channel. To add an artist, add a line here.
+   If you change a handle, that artist's saved videos are cleared and loaded again on the next sync. */
+const SOURCES = [
+  { id: "blackpink",   name: "BLACKPINK",   company: "YG Entertainment", handle: "@BLACKPINK" },
+  { id: "bigbang",     name: "BIGBANG",     company: "YG Entertainment", handle: "@BIGBANG" },
+  { id: "babymonster", name: "BABYMONSTER", company: "YG Entertainment", handle: "@BABYMONSTER" }
+];
+/* Category rules read the video title. They are checked from top to bottom and the first match wins,
+   which is why "behind" comes before "mv": an "M/V MAKING FILM" is behind-the-scenes.
+   Changing a rule re-sorts everything immediately. No new sync is needed. */
+const RULES = [
+  ["behind",      /\b(behind|making|reaction)\b/i],
+  ["teaser",      /\b(teaser|spot|concept film|announcement|d-\d+)\b/i],
+  ["performance", /\b(dance practice|performance video|live clip|stage)\b/i],
+  ["mv",          /\bm\/?v\b/i],
+  ["variety",     /\b(house|vlog)\b/i]
+];
+const CATEGORIES = { // also the order of the category links on an artist page
+  mv: "Music videos", performance: "Performances", teaser: "Teasers", behind: "Behind the scenes", variety: "Variety", other: "Other"
+};
+const CATALOG_FILE = "dept404-catalog.json"; // the published file visitors load, kept next to this page
+
+/* ---------- 2. Helpers ---------- */
+const $ = (s, r = document) => r.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+let toastTimer;
+function toast(msg) {
+  const t = $("#toast"); t.textContent = msg; t.classList.add("on");
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("on"), 6000);
+}
+function fmtDur(sec) {
+  if (!sec) return "";
+  const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60;
+  return h ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}` : `${m}:${String(s).padStart(2, "0")}`;
+}
+function isoToSec(iso = "") {
+  const m = iso.match(/PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/) || [];
+  return (+m[1] || 0) * 3600 + (+m[2] || 0) * 60 + (+m[3] || 0);
+}
+/* Calendar days in the viewer's own time zone: anything dated earlier today is "today", the day before is "yesterday".
+   (Counting 24-hour blocks instead made last night's items read "today".) */
+const ago = ts => {
+  const day = t => { const x = new Date(t); return new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime(); };
+  const d = Math.round((day(Date.now()) - day(ts)) / 864e5);
+  return d <= 0 ? "today" : d === 1 ? "yesterday" : d < 30 ? `${d} days ago` : new Date(ts).toLocaleDateString();
+};
+const count = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const chunks = (list, size) => Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, (i + 1) * size));
+
+/* ---------- 3. State (everything personal stays in this browser) ---------- */
+/* Storage names are different from MyCorner's, so the two apps never touch each other's data on the same website. */
+const STORE_PREFIX = "d404.", DB_NAME = "dept404";
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(STORE_PREFIX + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) {
+    try { localStorage.setItem(STORE_PREFIX + k, JSON.stringify(v)); return true; }
+    catch { toast("Browser storage is full or blocked, so this change was not saved.\nTry clearing the saved catalog in Settings."); return false; }
+  }
+};
+const S = {
+  settings: { apiKey: "", autoNext: true, ...store.get("settings", {}) },
+  catalog: {},                           // sourceId -> that channel's videos, playlists and sync positions
+  overrides: store.get("overrides", {}), // videoId -> { cat } : your manual corrections, kept across syncs
+  snapshotAt: 0,                         // when the published file was exported (0 = using this browser's own catalog)
+  notice: "",                            // an important message shown on the Home and Settings screens
+  syncLog: []
+};
+/* The catalog can be large, so it lives in IndexedDB. If a browser blocks IndexedDB, it falls back to localStorage. */
+const idb = {
+  db: null,
+  open() {
+    return new Promise((resolve, reject) => {
+      const req = indexedDB.open(DB_NAME, 1);
+      req.onupgradeneeded = () => req.result.createObjectStore("kv");
+      req.onsuccess = () => { idb.db = req.result; resolve(); };
+      req.onerror = () => reject(req.error);
+      req.onblocked = () => reject(new Error("blocked"));
+    });
+  },
+  run(mode, fn) { // resolves only after the transaction has fully committed
+    return new Promise((resolve, reject) => {
+      const tx = idb.db.transaction("kv", mode); let out;
+      const r = fn(tx.objectStore("kv")); if (r) r.onsuccess = () => { out = r.result; };
+      tx.oncomplete = () => resolve(out);
+      tx.onerror = tx.onabort = () => reject(tx.error || new Error("IndexedDB transaction failed"));
+    });
+  },
+  get: k => idb.run("readonly", st => st.get(k)),
+  set: (k, v) => idb.run("readwrite", st => st.put(v, k)),
+  wipe() {
+    return new Promise(done => {
+      try { idb.db?.close(); const r = indexedDB.deleteDatabase(DB_NAME); r.onsuccess = r.onerror = r.onblocked = () => done(); }
+      catch { done(); }
+    });
+  }
+};
+let idbOk = false, writeQueued = false, idbChain = Promise.resolve();
+function saveCatalog() {
+  if (!idbOk) return store.set("catalog", S.catalog);
+  if (writeQueued) return;  // a write that has not started yet will already pick up the latest data
+  writeQueued = true;
+  idbChain = idbChain.then(() => { writeQueued = false; return idb.set("catalog", S.catalog); })
+    .catch(() => toast("The catalog could not be saved in this browser.\nIt still works until you close this page. Free some disk space, then sync again."));
+}
+const save = k => k === "catalog" ? saveCatalog() : store.set(k, S[k]);
+async function initStorage() {
+  try { await idb.open(); idbOk = true; } catch { idbOk = false; }
+  if (idbOk) {
+    try { S.catalog = (await idb.get("catalog")) || {}; } catch { idbOk = false; }
+  }
+  if (!idbOk) S.catalog = store.get("catalog", {});
+  for (const src of SOURCES) if (S.catalog[src.id] && S.catalog[src.id].handle !== src.handle) delete S.catalog[src.id]; // handle was edited in SOURCES
+  const old = dropExpired(S.catalog);
+  if (old.length) {
+    S.notice = `Saved details for ${old.join(", ")} were more than 30 days old, so they were deleted (YouTube requires this).\nYour category corrections are kept. Sync again to get the videos back.`;
+    save("catalog");
+  }
+  invalidate();
+}
+const MAX_AGE = 30 * 864e5; // 30 days: YouTube's limit for keeping its details without refreshing them
+/* Removes artists whose saved details are older than that, and returns their names. */
+function dropExpired(catalog) {
+  return SOURCES.filter(src => {
+    const c = catalog[src.id];
+    if (!c || !Object.keys(c.videos || {}).length || Date.now() - c.refreshedAt <= MAX_AGE) return false;
+    delete catalog[src.id];
+    return true;
+  }).map(src => src.name);
+}
+let libCache = null;
+const invalidate = () => { libCache = null; };
+const newCatalog = src => ({ handle: src.handle, channelId: "", channelTitle: "", uploadsId: "", videos: {}, playlists: {}, missing: {}, complete: false, syncedAt: 0, refreshedAt: 0 });
+
+/* ---------- 4. YouTube Data API v3 (quota-aware) ---------- */
+class ApiError extends Error { constructor(msg, code) { super(msg); this.code = code; } }
+// quotaUsed counts requests this session (each costs 1 unit here). addStamp is the one "added" time shared by every video a sync run adds.
+let quotaUsed = 0, cancelSync = false, addStamp = 0;
+const ytCache = new Map(); // short-lived in-memory cache for identical requests
+async function yt(endpoint, params, { retries = 2 } = {}) {
+  if (!S.settings.apiKey) throw new ApiError("No YouTube API key is set.\nOpen Settings and paste your key first.", "nokey");
+  const qs = new URLSearchParams({ ...params, key: S.settings.apiKey });
+  const url = `https://www.googleapis.com/youtube/v3/${endpoint}?${qs}`;
+  const hit = ytCache.get(url);
+  if (hit && Date.now() - hit.at < 60000) return hit.data;
+  for (let attempt = 0; ; attempt++) {
+    // A request that never answers would freeze the whole sync, so every attempt gets 30 seconds, then counts as a network failure.
+    const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 30000);
+    const watch = setInterval(() => { if (cancelSync) ctl.abort(); }, 150); // Stop cuts the waiting request short instead of waiting for it
+    let res, body;
+    try {
+      res = await fetch(url, { signal: ctl.signal });
+      try { body = await res.json(); } catch (e) { if (ctl.signal.aborted) throw e; body = null; }
+    } catch {
+      clearTimeout(timer); clearInterval(watch);
+      if (cancelSync) throw new ApiError("Stopped.", "cancelled");
+      if (attempt < retries) { await sleep(800 * 2 ** attempt); continue; }
+      throw new ApiError("Could not reach YouTube.\nIt did not answer in time or the connection failed. Check your internet connection and try again.", "network");
+    }
+    clearTimeout(timer); clearInterval(watch);
+    if (res.ok) {
+      if (!body) throw new ApiError("YouTube sent a reply that could not be read.\nTry again in a moment.", "http");
+      quotaUsed++; ytCache.set(url, { at: Date.now(), data: body }); return body;
+    }
+    body = body || {};
+    const reason = body?.error?.errors?.[0]?.reason || "";
+    // Short bursts of requests can trip a rate limit that is separate from the daily quota. Waiting briefly fixes it.
+    if ((res.status === 403 || res.status === 429) && /ratelimit/i.test(reason) && attempt < 4) { await sleep(1500 * 2 ** attempt); if (cancelSync) throw new ApiError("Stopped.", "cancelled"); continue; }
+    if (res.status >= 500 && attempt < retries) { await sleep(800 * 2 ** attempt); continue; }
+    if (reason === "quotaExceeded" || reason === "dailyLimitExceeded")
+      throw new ApiError("YouTube's daily quota for your API key is used up.\nIt resets at midnight Pacific Time. Your saved catalog still works, so you can sync again tomorrow.", "quota");
+    if (reason === "keyInvalid" || reason === "API_KEY_INVALID" || res.status === 400 && /key/i.test(body?.error?.message || ""))
+      throw new ApiError("YouTube rejected the API key.\nCheck that it was pasted correctly and that YouTube Data API v3 is enabled for it.", "key");
+    if (res.status === 403)
+      throw new ApiError("YouTube refused this request (403).\nCheck that YouTube Data API v3 is enabled for your key.\nIf the key has an HTTP referrer restriction, make sure it includes this site's address.", "forbidden");
+    throw new ApiError(`YouTube returned an error (${res.status}${reason ? ", " + reason : ""}).`, "http");
+  }
+}
+const bestThumb = t => (t?.maxres || t?.standard || t?.high || t?.medium || t?.default)?.url || "";
+
+/* ---------- 5. Synchronization ---------- */
+const log = line => {
+  S.syncLog.push(`${new Date().toLocaleTimeString()}  ${line}`);
+  const el = $("#synclog"); if (el) { el.textContent = S.syncLog.join("\n"); el.scrollTop = el.scrollHeight; }
+};
+function compactVideo(v) {
+  return {
+    id: v.id, t: v.snippet?.title || "", d: (v.snippet?.description || "").slice(0, 400),
+    th: bestThumb(v.snippet?.thumbnails), pub: Date.parse(v.snippet?.publishedAt) || 0,
+    dur: isoToSec(v.contentDetails?.duration), emb: v.status?.embeddable !== false,
+    priv: v.status?.privacyStatus || "public", vc: +v.statistics?.viewCount || 0,
+    ch: v.snippet?.channelId || "",  // which channel uploaded it
+    at: addStamp || Date.now()       // when it was first added here
+  };
+}
+async function fetchVideos(ids) {
+  const out = [];
+  for (let i = 0; i < ids.length; i += 50) {
+    if (cancelSync) throw new ApiError("Stopped.", "cancelled"); // Stop works between groups too
+    const r = await yt("videos", { part: "snippet,contentDetails,status,statistics", id: ids.slice(i, i + 50).join(","), maxResults: 50 });
+    out.push(...(r.items || []).map(compactVideo));
+  }
+  return out;
+}
+/* Always asks YouTube which channel the handle belongs to (1 quota unit). That way an imported file can
+   never decide it for you, and the channel's name stays current. */
+async function resolveChannel(src, cat) {
+  const r = await yt("channels", { part: "snippet,contentDetails", forHandle: src.handle });
+  const ch = r.items?.[0];
+  if (!ch) throw new ApiError(`No channel was found for "${src.handle}".\nCheck this artist's handle in the SOURCES list near the top of the script.`, "nochannel");
+  if (cat.channelId && cat.channelId !== ch.id) {
+    Object.assign(cat, newCatalog(src));
+    log("The saved videos came from a different channel, so they were cleared.");
+  }
+  if (!cat.channelId) log(`Channel found: ${ch.snippet.title}`);
+  cat.channelId = ch.id; cat.channelTitle = ch.snippet.title; cat.uploadsId = ch.contentDetails.relatedPlaylists.uploads;
+  for (const [id, v] of Object.entries(cat.videos)) if (v.ch !== ch.id) delete cat.videos[id]; // only this channel's videos belong here
+}
+
+const BATCH_LIMIT = 1000; // videos per first sync and per "Load older" press (about 40 quota units)
+const MAX_PAGES = 200;    // safety stop while looking for new uploads (200 pages = 10,000 videos)
+const GAP_LIMIT = 1000;   // max playlist videos fetched per run
+/* A video carries up = 1 once it was saved from the uploads list (not just found in a playlist). */
+const hasUploads = cat => Object.values(cat.videos).some(v => v.up);
+
+async function readUploadsPage(cat, token) {
+  const r = await yt("playlistItems", { part: "contentDetails", playlistId: cat.uploadsId, maxResults: 50, ...(token && { pageToken: token }) });
+  return { ids: (r.items || []).map(i => i.contentDetails.videoId), next: r.nextPageToken || "" };
+}
+/* Saves a group of uploads (50 at most): fetches the ones not stored yet, then marks all of them as uploads. */
+async function saveUploads(cat, ids) {
+  const fresh = ids.filter(id => !cat.videos[id]);
+  const got = fresh.length ? await fetchVideos(fresh) : [];
+  for (const v of got) cat.videos[v.id] = v;
+  for (const id of ids) if (cat.videos[id]) cat.videos[id].up = 1;
+  save("catalog");
+  return got.length;
+}
+/* First sync and "Load older": walks the uploads list from the newest end and saves whatever is missing.
+   It starts at the top every time, because a remembered position goes stale when the channel deletes videos.
+   Listing is cheap (1 quota unit per 50 videos), and videos you already have are not fetched again. */
+async function loadMissing(cat) {
+  let token = "", added = 0;
+  for (let page = 0; page < MAX_PAGES && !cancelSync; page++) {
+    const r = await readUploadsPage(cat, token);
+    const got = await saveUploads(cat, r.ids);
+    added += got; token = r.next;
+    if (got) log(`${count(added, "video")} added so far.`);
+    cat.complete = !token;
+    if (!token || added >= BATCH_LIMIT) break;
+  }
+  return added;
+}
+/* "What's new?" Done in two steps, so an interrupted run can never leave a hole:
+   1. List the new video IDs, newest first, until reaching videos already saved. Nothing is stored yet.
+   2. Save them OLDEST first. If this is cut off, everything still missing is at the top of the
+      channel's list, so the next sync walks straight into it. */
+async function loadNew(cat) {
+  const found = []; let token = "", reached = false;
+  for (let page = 0; page < MAX_PAGES && !reached; page++) {
+    if (cancelSync) return 0;
+    const r = await readUploadsPage(cat, token);
+    for (const id of r.ids) { if (cat.videos[id]?.up) reached = true; else found.push(id); } // the whole page is checked, in case the order is slightly off
+    token = r.next;
+    if (!token) reached = true;
+  }
+  if (!reached) throw new ApiError("Too many new uploads to check in one run.\nNothing was changed. Clear the saved catalog in Settings, then sync again.", "toomany");
+  let added = 0;
+  for (const group of chunks(found.reverse(), 50)) {
+    if (cancelSync) break;
+    added += await saveUploads(cat, group);
+  }
+  return added;
+}
+/* Videos that a playlist lists but that are not stored yet. IDs that could not be used before are remembered in cat.missing. */
+function pendingGaps(cat) {
+  const want = new Set();
+  for (const pl of Object.values(cat.playlists)) for (const id of pl.items) if (!cat.videos[id] && !cat.missing[id]) want.add(id);
+  return [...want];
+}
+/* Only this channel's own uploads are kept. A playlist can also list other channels' videos,
+   and keeping those would file them under the wrong artist. */
+async function fillPlaylistGaps(cat) {
+  const ids = pendingGaps(cat).slice(0, GAP_LIMIT);
+  if (!ids.length) return log("Playlists are complete: every usable listed video is already stored.");
+  log(`Checking ${count(ids.length, "video")} that playlists list but you don't have yet...`);
+  let added = 0, others = 0, gone = 0;
+  for (const group of chunks(ids, 50)) {
+    if (cancelSync) break;
+    const got = await fetchVideos(group), byId = new Map(got.map(v => [v.id, v]));
+    for (const id of group) {
+      const v = byId.get(id);
+      if (v && v.ch === cat.channelId) { cat.videos[id] = v; added++; }
+      else { cat.missing[id] = Date.now(); v ? others++ : gone++; }
+    }
+    save("catalog");
+  }
+  log(`From playlists: ${added} added, ${others} skipped (other channels), ${gone} skipped (deleted or private).`);
+}
+/* Reads the channel's playlists. (Copied from MyCorner.) */
+async function readPlaylists(cat) {
+  // Playlists help find older videos. Unchanged playlists are skipped to save quota.
+  log("Reading official playlists...");
+  const pls = []; let token = "";
+  do {
+    const r = await yt("playlists", { part: "snippet,contentDetails", channelId: cat.channelId, maxResults: 50, ...(token && { pageToken: token }) });
+    pls.push(...(r.items || [])); token = r.nextPageToken;
+  } while (token && pls.length < 500 && !cancelSync);
+  if (cancelSync) return; // a half-read list of playlists must not delete saved ones
+  const live = new Set(pls.map(x => x.id));
+  for (const id of Object.keys(cat.playlists)) if (!live.has(id)) delete cat.playlists[id];
+  // Only playlists whose video count changed are read again. A few are read at the same time so channels with
+  // hundreds of playlists finish in minutes, and progress is reported and saved as it goes.
+  const todo = pls.filter(pl => { const old = cat.playlists[pl.id]; return !(old && old.count === pl.contentDetails.itemCount); });
+  log(`Playlists: ${pls.length} found, ${todo.length} to read, ${pls.length - todo.length} unchanged.`);
+  let touched = 0, done = 0, skipped = 0, next = 0, fatal = null, failStreak = 0;
+  const worker = async () => {
+    while (!cancelSync && !fatal) {
+      const pl = todo[next++]; if (!pl) return;
+      try {
+        const items = []; let t2 = "";
+        if (pl.contentDetails.itemCount > 0) do {
+          const r = await yt("playlistItems", { part: "contentDetails", playlistId: pl.id, maxResults: 50, ...(t2 && { pageToken: t2 }) });
+          items.push(...(r.items || []).map(i => i.contentDetails.videoId)); t2 = r.nextPageToken;
+        } while (t2 && !cancelSync);
+        if (cancelSync) return; // half-read list: do not store it as if it were complete
+        cat.playlists[pl.id] = { id: pl.id, title: pl.snippet.title, count: pl.contentDetails.itemCount, items };
+        touched++; failStreak = 0;
+      } catch (e) {
+        // One playlist that errors or never answers is skipped and retried next sync. Five failures in a row means the
+        // connection or key is the real problem, so the sync stops with that message.
+        if (e instanceof ApiError && (e.code === "http" || e.code === "network") && ++failStreak < 5) { skipped++; log(`Skipped playlist "${pl.snippet.title}" (it will be tried again next sync).\n${e.message}`); }
+        else { fatal = e; return; }
+      }
+      done++;
+      if (done % 5 === 0 || done === todo.length) { save("catalog"); log(`Playlists read: ${done} of ${todo.length}.`); }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(3, todo.length) }, worker));
+  if (fatal) throw fatal;
+  log(`Playlists: ${touched} updated${skipped ? `, ${skipped} skipped` : ""}.`);
+}
+/* Returns "ok", "cancelled", or the error code that stopped it. */
+async function syncSource(src, { older = false } = {}) {
+  cancelSync = false; addStamp = Date.now();
+  const startQuota = quotaUsed, cat = S.catalog[src.id] ||= newCatalog(src);
+  const before = Object.keys(cat.videos).length;
+  let result = "ok";
+  try {
+    await resolveChannel(src, cat);
+    if (older && cat.complete) log("There are no older videos left to load.");
+    else {
+      const firstTime = !hasUploads(cat);
+      if (!Object.keys(cat.videos).length) cat.refreshedAt = Date.now(); // nothing stored yet, so everything about to arrive is fresh
+      log(firstTime ? `First sync: loading up to ${BATCH_LIMIT} videos...` : "Checking for new videos...");
+      let added = firstTime ? 0 : await loadNew(cat); // new uploads always come first
+      if ((firstTime || older) && !cancelSync) {
+        if (older) log(`Loading up to ${BATCH_LIMIT} older videos...`);
+        added += await loadMissing(cat);
+      }
+      log(added ? `Added ${count(added, "video")} from uploads.` : "No new uploads.");
+      if (!cancelSync) { await readPlaylists(cat); }
+      if (!cancelSync) await fillPlaylistGaps(cat);
+    }
+    if (cancelSync) { result = "cancelled"; log("Stopped by you. Everything saved so far is kept."); }
+    else { cat.syncedAt = Date.now(); log(cat.complete ? "Sync finished." : `Sync finished. Older videos remain: press "Load older" to get them.`); }
+  } catch (e) {
+    result = e.code || "error";
+    if (result === "cancelled") log("Stopped by you. Everything saved so far is kept.");
+    else { console.error(e); log(`Stopped: ${e.message}`); toast(e.message); }
+  } finally {
+    if (Object.keys(cat.videos).length > before) cat.syncedAt = Date.now(); // real progress counts, even from a run that stopped
+    log(`About ${quotaUsed - startQuota} quota unit(s) used (your daily limit is 10,000).`);
+    addStamp = 0; cancelSync = false;
+    invalidate(); save("catalog");
+  }
+  return result;
+}
+/* Re-reads everything stored for one artist: updates details and removes deleted videos
+   (YouTube requires this at least every 30 days). */
+async function refreshSource(src) {
+  cancelSync = false;
+  const cat = S.catalog[src.id], startQuota = quotaUsed, started = Date.now();
+  if (!cat || !Object.keys(cat.videos).length) { log("Nothing to refresh yet. Run a sync first."); return "ok"; }
+  let result = "ok", updated = false;
+  try {
+    await resolveChannel(src, cat);
+    const ids = Object.keys(cat.videos); log(`Refreshing ${count(ids.length, "video")}...`);
+    const got = (await fetchVideos(ids)).filter(v => v.ch === cat.channelId), seen = new Set(got.map(v => v.id));
+    for (const v of got) { const old = cat.videos[v.id]; cat.videos[v.id] = { ...v, at: old.at, up: old.up }; }
+    const gone = ids.filter(id => !seen.has(id)); gone.forEach(id => delete cat.videos[id]);
+    cat.missing = {}; updated = true;
+    log(`Updated ${got.length}. Removed ${gone.length} deleted or unavailable.`);
+    cat.playlists = {}; // read every playlist again, so no old playlist details stay stored
+    await readPlaylists(cat);
+    if (cancelSync) throw new ApiError("Stopped.", "cancelled");
+    cat.refreshedAt = started;
+    log("Refresh finished.");
+  } catch (e) {
+    result = e.code || "error";
+    const state = updated ? "Video details were updated, but the refresh is not finished. Press Refresh again." : "No video details were updated.";
+    if (result === "cancelled") log(`Stopped by you. ${state}`);
+    else { console.error(e); log(`Stopped: ${e.message}\n${state}`); toast(`${e.message}\n${state}`); }
+  } finally { log(`About ${quotaUsed - startQuota} quota unit(s) used.`); cancelSync = false; invalidate(); save("catalog"); }
+  return result;
+}
+
+/* ---------- 6. Sorting: which category is a video? ---------- */
+const classify = title => (RULES.find(([, pattern]) => pattern.test(title)) || ["other"])[0];
+/* The artist comes from the channel. The category comes from your correction if there is one, otherwise from the rules. */
+function buildLibrary() {
+  if (libCache) return libCache;
+  const all = [], byArtist = new Map(), byId = new Map();
+  for (const src of SOURCES) {
+    const list = Object.values(S.catalog[src.id]?.videos || {}).filter(v => v.priv !== "private")
+      .map(v => ({ ...v, source: src, category: S.overrides[v.id]?.cat || classify(v.t) }))
+      .sort((a, b) => b.pub - a.pub);
+    byArtist.set(src.id, list);
+    list.forEach(v => { all.push(v); byId.set(v.id, v); });
+  }
+  all.sort((a, b) => b.pub - a.pub);
+  return libCache = { all, byArtist, byId };
+}
+
+/* ---------- 7. Published catalog ---------- */
+/* You export the file, put it next to this page, and visitors browse without an API key.
+   It holds only public YouTube information and your category corrections.
+   Everything read from it is checked, because it is just a file. Fields not listed in cleanSnapshot are dropped. */
+const isAdmin = () => !!S.settings.apiKey; // visitors have no key, so management tools stay hidden for them
+const badKey = k => k === "__proto__" || k === "constructor" || k === "prototype";
+const VID_RE = /^[\w-]{11}$/;
+const safeImg = u => typeof u === "string" && /^https:\/\/[\w.-]+\.(ytimg|ggpht|googleusercontent)\.com\//.test(u) ? u : "";
+const str = (v, n) => typeof v === "string" ? v.slice(0, n) : "";
+function buildSnapshot() {
+  const catalog = {};
+  for (const [id, cat] of Object.entries(S.catalog)) {
+    const videos = {};
+    for (const [vid, v] of Object.entries(cat.videos)) videos[vid] = { ...v, d: (v.d || "").slice(0, 300) };
+    catalog[id] = { ...cat, videos };
+  }
+  return { format: "dept404-catalog", version: 1, exportedAt: Date.now(), catalog, overrides: S.overrides };
+}
+function cleanSnapshot(snap) {
+  if (!snap || snap.format !== "dept404-catalog" || snap.version !== 1 || !snap.catalog || typeof snap.catalog !== "object") return null;
+  const time = v => Number.isFinite(+v) && +v > 0 ? +v : 0;
+  const catalog = {};
+  for (const src of SOURCES) { // only artists listed in SOURCES are accepted
+    const c = Object.hasOwn(snap.catalog, src.id) ? snap.catalog[src.id] : null;
+    if (!c || c.handle !== src.handle || !c.videos || typeof c.videos !== "object") continue;
+    const videos = {}, playlists = {}, missing = {}, channelId = str(c.channelId, 40);
+    for (const [id, v] of Object.entries(c.videos)) {
+      if (!VID_RE.test(id) || !v || typeof v.t !== "string") continue;
+      if (!channelId || v.ch !== channelId) continue; // a video from another channel does not belong to this artist
+      videos[id] = { id, t: str(v.t, 300), d: str(v.d, 400), th: safeImg(v.th), pub: time(v.pub), dur: time(v.dur), emb: v.emb !== false,
+        priv: ["public", "unlisted", "private"].includes(v.priv) ? v.priv : "public", vc: time(v.vc), ch: channelId, at: time(v.at), ...(v.up && { up: 1 }) };
+    }
+    for (const [id, pl] of Object.entries(c.playlists || {})) {
+      if (badKey(id) || !pl || typeof pl.title !== "string" || !Array.isArray(pl.items)) continue;
+      playlists[id] = { id, title: str(pl.title, 200), count: +pl.count || 0, items: pl.items.filter(x => typeof x === "string" && VID_RE.test(x)) };
+    }
+    for (const id of Object.keys(c.missing || {})) if (VID_RE.test(id)) missing[id] = 1;
+    if (!Object.keys(videos).length) continue;
+    catalog[src.id] = { handle: src.handle, channelId, channelTitle: str(c.channelTitle, 120), uploadsId: str(c.uploadsId, 40),
+      videos, playlists, missing, complete: !!c.complete, syncedAt: time(c.syncedAt), refreshedAt: time(c.refreshedAt) };
+  }
+  if (!Object.keys(catalog).length) return null; // nothing usable: never let such a file replace a real catalog
+  const overrides = {};
+  for (const [id, o] of Object.entries(snap.overrides || {})) if (VID_RE.test(id) && Object.hasOwn(CATEGORIES, o?.cat)) overrides[id] = { cat: o.cat };
+  return { catalog, overrides, exportedAt: time(snap.exportedAt) };
+}
+/* persist=false: visitor view, kept in memory only. persist=true: owner import. */
+function applySnapshot(c, persist) {
+  S.catalog = c.catalog; S.snapshotAt = persist ? 0 : c.exportedAt;
+  S.overrides = persist ? c.overrides : { ...c.overrides, ...S.overrides }; // when only viewing, your own corrections win
+  if (persist) { save("catalog"); save("overrides"); }
+  invalidate();
+}
+/* Called before you change anything while viewing the published file: from then on it is this browser's own
+   catalog, so the corrections that came with it are saved too. */
+function keepSnapshot() {
+  if (!S.snapshotAt) return;
+  S.snapshotAt = 0; save("catalog"); save("overrides");
+}
+let loading = false;
+const hasLocalCatalog = () => Object.values(S.catalog).some(c => Object.keys(c.videos || {}).length);
+async function loadSnapshot() {
+  try {
+    const res = await fetch(CATALOG_FILE, { cache: "no-cache" });
+    const clean = res.ok ? cleanSnapshot(await res.json()) : null;
+    if (clean) {
+      const old = dropExpired(clean.catalog);
+      if (old.length) S.notice = `The published catalog for ${old.join(", ")} is more than 30 days old, so it is not shown.\nIf this is your site, sync and publish it again.`;
+      if (Object.keys(clean.catalog).length) applySnapshot(clean, false);
+    }
+  } catch { /* no published catalog here, which is normal before your first export */ }
+  finally { loading = false; route(); }
+}
+function downloadJson(obj, name, pretty) {
+  const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(new Blob([JSON.stringify(obj, null, pretty ? 2 : 0)], { type: "application/json" })), download: name });
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+
+/* ---------- 8. Player (YouTube IFrame Player API) ---------- */
+let player = null, curVideo = "", skipTimer = null;
+let ytReady = null;
+function loadYT() {
+  if (window.YT?.Player) return Promise.resolve();
+  return ytReady ||= new Promise((res, rej) => {
+    const s = document.createElement("script");
+    const fail = why => { // forget the failure, so the next video tries again
+      clearTimeout(timer); s.remove(); ytReady = null; window.YT = undefined; rej(new Error(why));
+    };
+    const timer = setTimeout(() => fail("timeout"), 15000);
+    window.onYouTubeIframeAPIReady = () => { clearTimeout(timer); res(); };
+    s.src = "https://www.youtube.com/iframe_api"; s.onerror = () => fail("blocked");
+    document.head.appendChild(s);
+  });
+}
+function destroyPlayer() {
+  clearTimeout(skipTimer); // otherwise a pending skip would pull you away from the page you moved to
+  try { player?.destroy(); } catch { /* ignore */ }
+  player = null; curVideo = "";
+}
+const PLAYER_ERRORS = {
+  2: "This video's ID is invalid.",
+  5: "Your browser hit a playback problem with this video.",
+  100: "This video was removed or made private.",
+  101: "The owner has turned off embedding, so it can only be watched on YouTube.",
+  150: "The owner has turned off embedding, so it can only be watched on YouTube.",
+  153: "YouTube could not verify this page's address.\nOpen this app from a web address (https:// or http://localhost), not by double-clicking the file."
+};
+/* The play queue: the same artist and the same category, newest first. */
+function queueFor(vid) {
+  const lib = buildLibrary(), v = lib.byId.get(vid); if (!v) return { list: [] };
+  const list = lib.byArtist.get(v.source.id).filter(x => x.category === v.category), i = list.findIndex(x => x.id === vid);
+  return { list, prev: list[i - 1], next: list[i + 1] };
+}
+function playNext(vid, delay = 0) {
+  const { next } = queueFor(vid);
+  if (next && S.settings.autoNext) skipTimer = setTimeout(() => { location.hash = `#/watch/${next.id}`; }, delay);
+}
+function showPlayerError(msg, vid, skip = true) {
+  const box = $("#player"); if (!box) return;
+  box.insertAdjacentHTML("beforeend", `<div class="perror"><p><b>This video can't play here</b></p><p style="white-space:pre-line">${esc(msg)}</p>
+    <p><a target="_blank" rel="noopener" href="https://www.youtube.com/watch?v=${esc(vid)}">Watch on YouTube</a></p></div>`);
+  if (skip) playNext(vid, 4000);
+}
+async function startPlayer(vid) {
+  const v = buildLibrary().byId.get(vid); if (!v) return;
+  curVideo = vid;
+  if (!v.emb) return showPlayerError(PLAYER_ERRORS[101], vid);
+  try { await loadYT(); }
+  catch { return showPlayerError("The YouTube player could not load.\nAn ad blocker or network restriction may be blocking youtube.com.", vid, false); }
+  if (curVideo !== vid || !$("#yt")) return; // you moved to another page while it was loading
+  const playerVars = { rel: 0, playsinline: 1, autoplay: 1 };
+  if (location.protocol.startsWith("http")) playerVars.origin = location.origin;
+  player = new YT.Player("yt", {
+    videoId: vid, playerVars, width: "100%", height: "100%",
+    events: {
+      onStateChange: e => { if (e.data === YT.PlayerState.ENDED) playNext(vid); },
+      onError: e => showPlayerError(PLAYER_ERRORS[e.data] || "YouTube reported an unknown playback error.", vid, e.data !== 153)
+    }
+  });
+}
+
+/* ---------- 9. Screens ---------- */
+const PAGE_SIZE = 100;
+let shown = PAGE_SIZE;                 // how many videos a long list currently shows
+let busy = false;                      // true while a sync or refresh is running
+let stopAll = false;                   // set by the Stop button: do not start the next artist
+const heading = t => `<h1>${esc(t)}</h1>`;
+const emptyNote = msg => `<p class="warn">${esc(msg)}</p>`;
+const notice = () => S.notice ? emptyNote(S.notice) : "";
+function videoRow(v, { current = "", edit = false, artist = false } = {}) {
+  const details = [artist ? v.source.name : "", CATEGORIES[v.category], v.pub ? new Date(v.pub).toLocaleDateString() : "", fmtDur(v.dur), v.emb ? "" : "YouTube only"].filter(Boolean).join(" · ");
+  const picker = edit ? `<select data-cat="${esc(v.id)}" aria-label="Category for ${esc(v.t)}">${Object.entries(CATEGORIES).map(([k, label]) =>
+    `<option value="${k}" ${v.category === k ? "selected" : ""}>${label}${classify(v.t) === k ? " (auto)" : ""}</option>`).join("")}</select>` : "";
+  return `<li class="${v.id === current ? "now" : ""}">${v.th ? `<a href="#/watch/${esc(v.id)}" tabindex="-1"><img loading="lazy" src="${esc(v.th)}" alt=""></a>` : ""}
+    <div class="info"><a href="#/watch/${esc(v.id)}">${esc(v.t)}</a><div class="muted">${esc(details)}</div></div>${picker}</li>`;
+}
+const videoList = (list, opts) => `<ul class="list">${list.map(v => videoRow(v, opts)).join("")}</ul>`;
+function viewHome() {
+  const lib = buildLibrary(), companies = [...new Set(SOURCES.map(s => s.company))];
+  const library = companies.map(c => `<h2>${esc(c)}</h2><div class="bar">${SOURCES.filter(s => s.company === c).map(s =>
+    `<a href="#/artist/${s.id}">${esc(s.name)} (${lib.byArtist.get(s.id).length})</a>`).join("")}</div>`).join("");
+  if (!lib.all.length) return heading("DEPT. 404") + notice() + library + emptyNote(isAdmin()
+    ? "No videos yet.\nOpen Settings and press \"Sync all artists\"."
+    : "No videos yet.\nIf this is your site, open Settings, save your YouTube API key, then sync.\nIf you are visiting, the catalog has not been published yet.");
+  const mvs = lib.all.filter(v => v.category === "mv").slice(0, 10);
+  return heading("DEPT. 404") + notice() + library +
+    (mvs.length ? `<h2>Latest music videos</h2>${videoList(mvs, { artist: true })}` : "") +
+    `<h2>Latest uploads</h2>${videoList(lib.all.slice(0, 20), { artist: true })}`;
+}
+function viewArtist(id, wanted) {
+  const src = SOURCES.find(s => s.id === id); if (!src) return notFound();
+  const lib = buildLibrary(), mine = lib.byArtist.get(id), cat = Object.hasOwn(CATEGORIES, wanted) ? wanted : "all";
+  const list = cat === "all" ? mine : mine.filter(v => v.category === cat);
+  const link = (key, label, n) => `<a href="#/artist/${id}/${key}">${key === cat ? `<b>${label} (${n})</b>` : `${label} (${n})`}</a>`;
+  const firstMv = mine.find(v => v.category === "mv");
+  return `${heading(src.name)}<p class="muted">${esc(src.company)}</p>
+    <div class="bar">${link("all", "All", mine.length)}${Object.entries(CATEGORIES).map(([k, label]) => link(k, label, mine.filter(v => v.category === k).length)).join("")}</div>
+    ${firstMv ? `<p><a href="#/watch/${esc(firstMv.id)}">▶ Play music videos from the newest</a></p>` : ""}
+    ${list.length ? videoList(list.slice(0, shown), { edit: isAdmin() }) : emptyNote("Nothing here yet.")}
+    ${list.length > shown ? `<button data-act="showmore">Show ${Math.min(PAGE_SIZE, list.length - shown)} more (${list.length - shown} left)</button>` : ""}`;
+}
+function viewWatch(vid) {
+  const v = buildLibrary().byId.get(vid); if (!v) return notFound();
+  const { list, prev, next } = queueFor(vid), i = list.findIndex(x => x.id === vid);
+  setTimeout(() => startPlayer(vid), 0);
+  return `<div class="player" id="player"><div id="yt"></div></div><h1>${esc(v.t)}</h1>
+    <div class="bar">${prev ? `<a href="#/watch/${esc(prev.id)}">← Previous</a>` : ""}${next ? `<a href="#/watch/${esc(next.id)}">Next →</a>` : ""}
+      <a href="#/artist/${v.source.id}/${v.category}">All ${esc(v.source.name)}: ${CATEGORIES[v.category]}</a>
+      <label><input type="checkbox" id="autonext" ${S.settings.autoNext ? "checked" : ""}> Play next automatically</label></div>
+    <h2>Queue</h2>${videoList(list.slice(Math.max(0, i - 2), i + 20), { current: vid })}`;
+}
+function sourceStatus(src) {
+  const c = S.catalog[src.id], n = c ? Object.keys(c.videos).length : 0;
+  const stale = n && Date.now() - c.refreshedAt > 25 * 864e5;
+  const channel = c?.channelId ? `Connected to <a target="_blank" rel="noopener" href="https://www.youtube.com/channel/${esc(c.channelId)}">${esc(c.channelTitle)}</a> (open it once to confirm it is the official channel)` : `Not connected yet (${esc(src.handle)})`;
+  return `<h2>${esc(src.name)}</h2><p>${channel}<br><span class="muted">${count(n, "video")} · ${c?.syncedAt ? "synced " + ago(c.syncedAt) : "never synced"}${n ? ` · ${c.complete ? "full upload history loaded" : "older videos not loaded yet"} · refreshed ${c.refreshedAt ? ago(c.refreshedAt) : "never"}` : ""}</span></p>
+    ${isAdmin() && stale ? `<p class="warn">These details are getting old.\nYouTube requires stored data to be refreshed or deleted within 30 days.\nPress "Refresh" for this artist.</p>` : ""}
+    ${isAdmin() ? `<div class="bar"><button data-act="sync" data-id="${src.id}" ${busy ? "disabled" : ""}>Sync new videos</button>
+      ${n && !c.complete ? `<button data-act="older" data-id="${src.id}" ${busy ? "disabled" : ""}>Load older</button>` : ""}
+      ${n ? `<button data-act="refresh" data-id="${src.id}" ${busy ? "disabled" : ""}>Refresh</button>` : ""}</div>` : ""}`;
+}
+function viewSettings() {
+  const off = busy ? "disabled" : "";
+  return `${heading("Settings")}${notice()}
+    <p>YouTube API key (saved only in this browser)</p>
+    <div class="bar"><input id="key" type="password" autocomplete="off" aria-label="YouTube API key" value="${esc(S.settings.apiKey)}" placeholder="AIza..."><button data-act="savekey" ${off}>Save key</button></div>
+    ${isAdmin() ? `<div class="bar"><button data-act="syncall" ${off}>Sync all artists</button><button data-act="refreshall" ${off}>Refresh all</button>${busy ? '<button data-act="stop">Stop</button>' : ""}</div>
+      <div class="log" id="synclog" ${S.syncLog.length || busy ? "" : "hidden"}>${esc(S.syncLog.join("\n"))}</div>` : ""}
+    ${SOURCES.map(sourceStatus).join("")}
+    ${isAdmin() ? `<h2>Publish and backup</h2><div class="bar"><button data-act="export" ${off}>Export ${CATALOG_FILE}</button><button data-act="import" ${off}>Import a catalog file</button><button data-act="clear" ${off}>Clear saved catalog</button></div>
+      <input type="file" id="snapfile" accept=".json,application/json" hidden>` : ""}`;
+}
+const notFound = () => heading("Page not found") + `<p><a href="#/">Back home</a></p>`;
+
+/* ---------- 10. Router and events ---------- */
+let lastPath = "";
+function route() {
+  destroyPlayer();
+  const path = location.hash || "#/", [page, a, b] = path.slice(2).split("/");
+  if (path !== lastPath) { shown = PAGE_SIZE; lastPath = path; scrollTo(0, 0); }
+  $("#nav").innerHTML = `<a href="#/"><b>DEPT. 404</b></a>${SOURCES.map(s => `<a href="#/artist/${s.id}">${esc(s.name)}</a>`).join("")}<a href="#/settings">Settings</a>`;
+  if (loading) { $("#app").innerHTML = "<p>Loading the catalog...</p>"; return; }
+  try {
+    $("#app").innerHTML = !page ? viewHome() : page === "artist" ? viewArtist(a, b) : page === "watch" ? viewWatch(a) : page === "settings" ? viewSettings() : notFound();
+  } catch (e) { console.error(e); $("#app").innerHTML = emptyNote("This page could not be displayed.\nGo back home and try again."); }
+  $("#snapnote").textContent = S.snapshotAt ? `Catalog published ${new Date(S.snapshotAt).toLocaleDateString()}.` : "";
+}
+const rerender = () => { const y = scrollY; route(); scrollTo(0, y); };
+const refreshSettingsScreen = () => { if (location.hash === "#/settings") rerender(); }; // never redraws the player page
+/* Runs a sync or refresh for one or several artists, one after another, into one log. */
+const STOP_EVERYTHING = ["cancelled", "quota", "nokey", "key", "forbidden"]; // no point trying the next artist after these
+async function runJob(sources, job) {
+  if (busy) return;
+  busy = true; stopAll = false; S.syncLog = []; S.notice = ""; keepSnapshot(); refreshSettingsScreen();
+  try {
+    for (const src of sources) {
+      log(`== ${src.name} ==`);
+      if (STOP_EVERYTHING.includes(await job(src)) || stopAll) break;
+    }
+  } finally { busy = false; refreshSettingsScreen(); }
+}
+document.addEventListener("click", e => {
+  const el = e.target.closest("[data-act]"); if (!el) return;
+  const { act, id } = el.dataset, one = SOURCES.filter(s => s.id === id);
+  if (act === "stop") { stopAll = cancelSync = true; el.disabled = true; toast("Stopping.\nEverything saved so far is kept."); }
+  else if (act === "sync") runJob(one, syncSource);
+  else if (act === "older") runJob(one, src => syncSource(src, { older: true }));
+  else if (act === "refresh") runJob(one, refreshSource);
+  else if (act === "syncall") runJob(SOURCES, syncSource);
+  else if (act === "refreshall") runJob(SOURCES, refreshSource);
+  else if (act === "showmore") { shown += PAGE_SIZE; rerender(); }
+  else if (act === "savekey") { S.settings.apiKey = $("#key").value.trim(); save("settings"); rerender(); toast(S.settings.apiKey ? "API key saved in this browser." : "API key removed from this browser."); }
+  else if (act === "export") { downloadJson(buildSnapshot(), CATALOG_FILE, false); toast(`Saved ${CATALOG_FILE}.\nPut it next to this page on your website, and visitors will see your catalog.`); }
+  else if (act === "import") $("#snapfile").click();
+  else if (act === "clear" && confirm("Remove the saved catalog from this browser?\nYou will need to sync again. Your category corrections are kept.")) {
+    S.catalog = {}; S.snapshotAt = 0; save("catalog"); invalidate(); S.syncLog = []; rerender();
+  }
+});
+document.addEventListener("change", async e => {
+  const el = e.target;
+  if (el.id === "autonext") { S.settings.autoNext = el.checked; save("settings"); if (!el.checked) clearTimeout(skipTimer); }
+  else if (el.dataset.cat) {
+    const vid = el.dataset.cat, v = buildLibrary().byId.get(vid); if (!v) return;
+    if (el.value === classify(v.t)) delete S.overrides[vid]; else S.overrides[vid] = { cat: el.value }; // choosing the automatic one removes the correction
+    save("overrides"); keepSnapshot(); invalidate(); rerender();
+  } else if (el.id === "snapfile") {
+    const file = el.files?.[0]; el.value = ""; if (!file || busy) return;
+    let clean = null;
+    try { clean = cleanSnapshot(JSON.parse(await file.text())); } catch { /* reported just below */ }
+    if (!clean) return toast(`That file isn't a usable catalog export.\nChoose a ${CATALOG_FILE} made with the Export button.`);
+    const old = dropExpired(clean.catalog);
+    if (!Object.keys(clean.catalog).length) return toast("Everything in that file is more than 30 days old, so it was not imported.\nYouTube's rules don't allow keeping it. Sync again instead.");
+    if (!confirm("Replace this browser's catalog and category corrections with the file's contents?")) return;
+    S.notice = old.length ? `Not imported, because it is more than 30 days old: ${old.join(", ")}.` : "";
+    applySnapshot(clean, true); rerender(); toast("Catalog imported.");
+  }
+});
+addEventListener("hashchange", route);
+
+loading = true; route(); // shows "Loading the catalog..." until storage is ready
+initStorage().then(() => {
+  loading = location.protocol.startsWith("http") && !hasLocalCatalog(); // no local catalog: try the published file
+  if (loading) loadSnapshot(); else route();
+});
+</script>
+</body>
+</html>
