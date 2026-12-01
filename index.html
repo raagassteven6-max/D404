@@ -52,13 +52,23 @@ footer { margin-top: 48px; border-top: 1px solid #8884; padding-top: 12px; font-
    ========================================================================== */
 
 /* ---------- 1. Settings you may edit ---------- */
-/* One entry per artist channel. To add an artist, add a line here.
-   If you change a handle, that artist's saved videos are cleared and loaded again on the next sync. */
+/* One entry per official channel. To add an artist, copy a line and change it. Companies appear on the
+   Home screen by themselves, in the order they first show up here.
+   - id:      a short unique name, lowercase, no spaces. Don't change it later.
+   - handle:  the @name in the channel's address. If you change it, that channel's saved videos are cleared.
+   - members: optional. Gives a member a page made from the group's channel: it lists the videos
+              whose title STARTS with the member's name (titleStart), which is how solo releases are titled. */
 const SOURCES = [
   { id: "blackpink",   name: "BLACKPINK",   company: "YG Entertainment", handle: "@BLACKPINK" },
   { id: "bigbang",     name: "BIGBANG",     company: "YG Entertainment", handle: "@BIGBANG" },
-  { id: "babymonster", name: "BABYMONSTER", company: "YG Entertainment", handle: "@BABYMONSTER" }
+  { id: "babymonster", name: "BABYMONSTER", company: "YG Entertainment", handle: "@BABYMONSTER" },
+  { id: "winner",      name: "WINNER",      company: "YG Entertainment", handle: "@WINNER" },
+  { id: "treasure",    name: "TREASURE",    company: "YG Entertainment", handle: "@TREASURE" },
+  { id: "sechskies",   name: "SECHSKIES",   company: "YG Entertainment", handle: "@SECHSKIES",
+    members: [{ id: "eunjiwon", name: "EUN JIWON", titleStart: /^(은지원|eun[\s-]*ji[\s-]*won)/i }] }
 ];
+/* Everything that has its own page: each channel, followed by its member pages. */
+const ARTISTS = SOURCES.flatMap(src => [src, ...(src.members || []).map(m => ({ ...m, company: src.company, source: src }))]);
 /* A "short" is a portrait (taller than wide) clip of 3 minutes or less, or anything the channel tagged #shorts. */
 const SHORT_LIMIT = 180; // seconds
 const isShort = v => /#shorts\b/i.test(v.t) || (v.tall === 1 && v.dur <= SHORT_LIMIT);
@@ -70,8 +80,8 @@ const isShort = v => /#shorts\b/i.test(v.t) || (v.tall === 1 && v.dur <= SHORT_L
    - "mv" comes late, so only full, original music videos are left for it.
    Changing a title rule re-sorts everything immediately. No new sync is needed. */
 const RULES = [
-  ["behind",      /\b(behind|making|reaction)\b/i],
-  ["teaser",      /\b(teaser|spot|concept film|announcement|d-\d+)\b/i],
+  ["behind",      /\b(behind|backstage|making|reaction|commentary|ng cuts?)\b/i],
+  ["teaser",      /\b(teaser|trailer|sampler|spot|concept film|announcement|d-\d+)\b/i],
   ["solo",        /\bsolo clips?\b/i],
   ["hits",        /\bhits?\s+[\d.,]+\s*(million|billion|[mb]\b)|\bhits?\b.*\bviews\b/i],
   ["highlight",   /\bhighlight\s*clips?\b|\bm\/?v highlights?\b/i],
@@ -79,9 +89,9 @@ const RULES = [
   ["japanese",    /\b(jp|jpn|japanese)[\s._-]*((short|full)[\s._-]*)?ver(sion)?\b/i],
   ["shortver",    /\bshort[\s._-]*ver(sion)?\b/i],
   ["audio",       /\bofficial audio\b|[(\[]\s*audio\s*[)\]]/i],
-  ["performance", /\b(dance practice|performance video|live clip|stage)\b/i],
+  ["performance", /\b(performance|dance practice|practice video|live clip|stage|inkigayo|m\s*countdown|music bank|music core|gayo\s*daejun|golden disc)\b/i], // includes TV music shows
   ["mv",          /\bm\/?v\b/i],
-  ["variety",     /\b(house|vlog)\b/i]
+  ["variety",     /\b(house|vlog)\b|\bep\.?\s*\d+/i] // "EP.1", "EP 12": numbered episodes of a series
 ];
 const CATEGORIES = { // also the order of the category links on an artist page
   mv: "Music videos", japanese: "Japanese versions", shortver: "Short versions", audio: "Audio",
@@ -485,6 +495,7 @@ function classify(v) {
 /* Videos saved by the first version of this app don't say whether they are portrait. */
 const needsShape = id => Object.values(S.catalog[id]?.videos || {}).some(v => v.tall === undefined);
 /* The artist comes from the channel. The category comes from your correction if there is one, otherwise from the rules. */
+const LEADING_TAGS = /^(\s*\[[^\]]*\])*\s*/; // "[MV] " and similar in front of a title
 function buildLibrary() {
   if (libCache) return libCache;
   const all = [], byArtist = new Map(), byId = new Map();
@@ -493,6 +504,7 @@ function buildLibrary() {
       .map(v => ({ ...v, source: src, category: S.overrides[v.id]?.cat || classify(v) }))
       .sort((a, b) => b.pub - a.pub);
     byArtist.set(src.id, list);
+    for (const m of src.members || []) byArtist.set(m.id, list.filter(v => m.titleStart.test(v.t.replace(LEADING_TAGS, ""))));
     list.forEach(v => { all.push(v); byId.set(v.id, v); });
   }
   all.sort((a, b) => b.pub - a.pub);
@@ -607,15 +619,19 @@ const PLAYER_ERRORS = {
   150: "The owner has turned off embedding, so it can only be watched on YouTube.",
   153: "YouTube could not verify this page's address.\nOpen this app from a web address (https:// or http://localhost), not by double-clicking the file."
 };
-/* The play queue: the same artist and the same category, newest first. */
+/* Watch addresses carry the member page you came from, so the queue stays with that member. */
+const watchLink = (vid, from) => `#/watch/${vid}${ARTISTS.some(a => a.id === from && a.source) ? "/" + from : ""}`;
+let playingFrom = ""; // the artist page whose queue is playing
+/* The play queue: the same artist page and the same category, newest first. */
 function queueFor(vid) {
   const lib = buildLibrary(), v = lib.byId.get(vid); if (!v) return { list: [] };
-  const list = lib.byArtist.get(v.source.id).filter(x => x.category === v.category), i = list.findIndex(x => x.id === vid);
+  const mine = lib.byArtist.get(playingFrom)?.some(x => x.id === vid) ? lib.byArtist.get(playingFrom) : lib.byArtist.get(v.source.id);
+  const list = mine.filter(x => x.category === v.category), i = list.findIndex(x => x.id === vid);
   return { list, prev: list[i - 1], next: list[i + 1] };
 }
 function playNext(vid, delay = 0) {
   const { next } = queueFor(vid);
-  if (next && S.settings.autoNext) skipTimer = setTimeout(() => { location.hash = `#/watch/${next.id}`; }, delay);
+  if (next && S.settings.autoNext) skipTimer = setTimeout(() => { location.hash = watchLink(next.id, playingFrom); }, delay);
 }
 function showPlayerError(msg, vid, skip = true) {
   const box = $("#player"); if (!box) return;
@@ -649,18 +665,19 @@ let stopAll = false;                   // set by the Stop button: do not start t
 const heading = t => `<h1>${esc(t)}</h1>`;
 const emptyNote = msg => `<p class="warn">${esc(msg)}</p>`;
 const notice = () => S.notice ? emptyNote(S.notice) : "";
-function videoRow(v, { current = "", edit = false, artist = false } = {}) {
+function videoRow(v, { current = "", edit = false, artist = false, from = "" } = {}) {
+  const link = esc(watchLink(v.id, from));
   const details = [artist ? v.source.name : "", CATEGORIES[v.category], v.pub ? new Date(v.pub).toLocaleDateString() : "", fmtDur(v.dur), v.emb ? "" : "YouTube only"].filter(Boolean).join(" · ");
   const auto = edit ? classify(v) : "";
   const picker = edit ? `<select data-cat="${esc(v.id)}" aria-label="Category for ${esc(v.t)}">${Object.entries(CATEGORIES).map(([k, label]) =>
     `<option value="${k}" ${v.category === k ? "selected" : ""}>${label}${auto === k ? " (auto)" : ""}</option>`).join("")}</select>` : "";
-  return `<li class="${v.id === current ? "now" : ""}">${v.th ? `<a href="#/watch/${esc(v.id)}" tabindex="-1"><img loading="lazy" src="${esc(v.th)}" alt=""></a>` : ""}
-    <div class="info"><a href="#/watch/${esc(v.id)}">${esc(v.t)}</a><div class="muted">${esc(details)}</div></div>${picker}</li>`;
+  return `<li class="${v.id === current ? "now" : ""}">${v.th ? `<a href="${link}" tabindex="-1"><img loading="lazy" src="${esc(v.th)}" alt=""></a>` : ""}
+    <div class="info"><a href="${link}">${esc(v.t)}</a><div class="muted">${esc(details)}</div></div>${picker}</li>`;
 }
 const videoList = (list, opts) => `<ul class="list">${list.map(v => videoRow(v, opts)).join("")}</ul>`;
 function viewHome() {
   const lib = buildLibrary(), companies = [...new Set(SOURCES.map(s => s.company))];
-  const library = companies.map(c => `<h2>${esc(c)}</h2><div class="bar">${SOURCES.filter(s => s.company === c).map(s =>
+  const library = companies.map(c => `<h2>${esc(c)}</h2><div class="bar">${ARTISTS.filter(s => s.company === c).map(s =>
     `<a href="#/artist/${s.id}">${esc(s.name)} (${lib.byArtist.get(s.id).length})</a>`).join("")}</div>`).join("");
   if (!lib.all.length) return heading("DEPT. 404") + notice() + library + emptyNote(isAdmin()
     ? "No videos yet.\nOpen Settings and press \"Sync all artists\"."
@@ -673,27 +690,34 @@ function viewHome() {
 const shapeNote = id => isAdmin() && needsShape(id)
   ? emptyNote("Portrait clips can't all be recognised yet, because some saved videos don't record their shape.\nOpen Settings and press \"Refresh\" for this artist once.") : "";
 function viewArtist(id, wanted) {
-  const src = SOURCES.find(s => s.id === id); if (!src) return notFound();
+  const artist = ARTISTS.find(a => a.id === id); if (!artist) return notFound();
+  const src = artist.source || artist; // the channel the videos come from
   const lib = buildLibrary(), mine = lib.byArtist.get(id), cat = Object.hasOwn(CATEGORIES, wanted) ? wanted : "all";
   const list = cat === "all" ? mine : mine.filter(v => v.category === cat);
   const link = (key, label, n) => `<a href="#/artist/${id}/${key}">${key === cat ? `<b>${label} (${n})</b>` : `${label} (${n})`}</a>`;
   const firstMv = mine.find(v => v.category === "mv");
-  return `${heading(src.name)}<p class="muted">${esc(src.company)}</p>
+  const from = artist.source ? ` · Videos from the official ${src.name} channel` : "";
+  const nothing = artist.source && !mine.length
+    ? `No videos found for ${artist.name} yet.\nThey appear here after the ${src.name} channel is synced, when a video title starts with this name.`
+    : "Nothing here yet.";
+  return `${heading(artist.name)}<p class="muted">${esc(artist.company + from)}</p>
     <div class="bar">${link("all", "All", mine.length)}${Object.entries(CATEGORIES).map(([k, label]) => { const n = mine.filter(v => v.category === k).length; return n || k === cat ? link(k, label, n) : ""; }).join("")}</div>
-    ${shapeNote(id)}
-    ${firstMv ? `<p><a href="#/watch/${esc(firstMv.id)}">▶ Play music videos from the newest</a></p>` : ""}
-    ${list.length ? videoList(list.slice(0, shown), { edit: isAdmin() }) : emptyNote("Nothing here yet.")}
+    ${shapeNote(src.id)}
+    ${firstMv ? `<p><a href="${esc(watchLink(firstMv.id, id))}">▶ Play music videos from the newest</a></p>` : ""}
+    ${list.length ? videoList(list.slice(0, shown), { edit: isAdmin(), from: id }) : emptyNote(nothing)}
     ${list.length > shown ? `<button data-act="showmore">Show ${Math.min(PAGE_SIZE, list.length - shown)} more (${list.length - shown} left)</button>` : ""}`;
 }
-function viewWatch(vid) {
-  const v = buildLibrary().byId.get(vid); if (!v) return notFound();
+function viewWatch(vid, from) {
+  const lib = buildLibrary(), v = lib.byId.get(vid); if (!v) return notFound();
+  const artist = ARTISTS.find(a => a.id === from && lib.byArtist.get(a.id).some(x => x.id === vid)) || v.source;
+  playingFrom = artist.id;
   const { list, prev, next } = queueFor(vid), i = list.findIndex(x => x.id === vid);
   setTimeout(() => startPlayer(vid), 0);
   return `<div class="player" id="player"><div id="yt"></div></div><h1>${esc(v.t)}</h1>
-    <div class="bar">${prev ? `<a href="#/watch/${esc(prev.id)}">← Previous</a>` : ""}${next ? `<a href="#/watch/${esc(next.id)}">Next →</a>` : ""}
-      <a href="#/artist/${v.source.id}/${v.category}">All ${esc(v.source.name)}: ${CATEGORIES[v.category]}</a>
+    <div class="bar">${prev ? `<a href="${esc(watchLink(prev.id, artist.id))}">← Previous</a>` : ""}${next ? `<a href="${esc(watchLink(next.id, artist.id))}">Next →</a>` : ""}
+      <a href="#/artist/${artist.id}/${v.category}">All ${esc(artist.name)}: ${CATEGORIES[v.category]}</a>
       <label><input type="checkbox" id="autonext" ${S.settings.autoNext ? "checked" : ""}> Play next automatically</label></div>
-    <h2>Queue</h2>${videoList(list.slice(Math.max(0, i - 2), i + 20), { current: vid })}`;
+    <h2>Queue</h2>${videoList(list.slice(Math.max(0, i - 2), i + 20), { current: vid, from: artist.id })}`;
 }
 function sourceStatus(src) {
   const c = S.catalog[src.id], n = c ? Object.keys(c.videos).length : 0;
@@ -725,10 +749,10 @@ function route() {
   destroyPlayer();
   const path = location.hash || "#/", [page, a, b] = path.slice(2).split("/");
   if (path !== lastPath) { shown = PAGE_SIZE; lastPath = path; scrollTo(0, 0); }
-  $("#nav").innerHTML = `<a href="#/"><b>DEPT. 404</b></a>${SOURCES.map(s => `<a href="#/artist/${s.id}">${esc(s.name)}</a>`).join("")}<a href="#/settings">Settings</a>`;
+  $("#nav").innerHTML = `<a href="#/"><b>DEPT. 404</b></a>${ARTISTS.map(s => `<a href="#/artist/${s.id}">${esc(s.name)}</a>`).join("")}<a href="#/settings">Settings</a>`;
   if (loading) { $("#app").innerHTML = "<p>Loading the catalog...</p>"; return; }
   try {
-    $("#app").innerHTML = !page ? viewHome() : page === "artist" ? viewArtist(a, b) : page === "watch" ? viewWatch(a) : page === "settings" ? viewSettings() : notFound();
+    $("#app").innerHTML = !page ? viewHome() : page === "artist" ? viewArtist(a, b) : page === "watch" ? viewWatch(a, b) : page === "settings" ? viewSettings() : notFound();
   } catch (e) { console.error(e); $("#app").innerHTML = emptyNote("This page could not be displayed.\nGo back home and try again."); }
   $("#snapnote").textContent = S.snapshotAt ? `Catalog published ${new Date(S.snapshotAt).toLocaleDateString()}.` : "";
 }
