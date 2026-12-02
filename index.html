@@ -76,7 +76,7 @@ footer { margin-top: 48px; border-top: 1px solid #8884; padding-top: 12px; font-
    DEPT. 404 — single-file K-pop hub for official YouTube channels.
    Built on MyCorner's engine.
    Sections: 1 settings you may edit · 2 helpers · 3 state · 4 YouTube API
-   · 5 sync · 6 sorting and grouping · 7 channel list and published catalog · 8 player · 9 screens
+   · 5 sync · 6 sorting and grouping · 7 channel list, published catalog and GitHub publishing · 8 player · 9 screens
    · 10 router, channel changes and events
    ========================================================================== */
 
@@ -768,6 +768,131 @@ function downloadJson(obj, name, pretty) {
   a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
 
+/* ---------- 7b. Publishing to your GitHub repository ---------- */
+/* With a GitHub token saved in Settings, this browser updates dept404-catalog.json in your repository by itself
+   after channel changes and syncs, so you don't upload the file by hand. The token stays in this browser, is sent
+   only to api.github.com, and is never written into the exported file. */
+const GH_REPO = /^[\w.-]{1,100}\/[\w.-]{1,100}$/, GH_BRANCH = /^\w[\w./-]{0,99}$/, GH_PATH = /^(?!.*\.\.)\w[\w./-]{0,199}$/, GH_TOKEN = /^[\w-]{20,255}$/;
+const gh = () => ({ branch: "main", path: CATALOG_FILE, auto: true, ...S.settings.github });
+const ghReady = () => !!(gh().token && GH_REPO.test(gh().repo || ""));
+const pubKey = () => `${gh().repo}@${gh().branch}:${gh().path}`;
+const ghFileUrl = () => `/contents/${gh().path.split("/").map(encodeURIComponent).join("/")}`;
+class PublishError extends Error { constructor(msg, code) { super(msg); this.code = code; } }
+let publishing = false, publishAgain = false, pubTimer = null;
+S.publishNote = "";
+
+async function ghCall(method, path, { body, raw = false } = {}) {
+  const g = gh();
+  let res;
+  try {
+    res = await fetch(`https://api.github.com/repos/${g.repo}${path}`, { method, cache: "no-store", ...(body && { body: JSON.stringify(body) }),
+      headers: { Authorization: `Bearer ${g.token}`, Accept: raw ? "application/vnd.github.raw+json" : "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", ...(body && { "Content-Type": "application/json" }) } });
+  } catch { throw new PublishError("Could not reach GitHub.\nCheck your internet connection and try again.", "network"); }
+  const data = raw && res.ok ? await res.text() : await res.json().catch(() => ({}));
+  return { status: res.status, ok: res.ok, data };
+}
+/* Turns a GitHub refusal into an explanation of the likely cause. GitHub's own words are added at the end. */
+function ghProblem(r, what) {
+  const said = r.data?.message ? `\nGitHub said: "${String(r.data.message).slice(0, 200)}"` : "";
+  if (r.status === 401) return new PublishError(`GitHub rejected the access token.\nIt may be mistyped, expired or revoked. Create a new token and save it in Settings.${said}`, "auth");
+  if (r.status === 403 || r.status === 429) return new PublishError(`GitHub refused ${what}.\nThe token needs "Contents: Read and write" permission on this repository, or a branch rule blocks direct commits, or GitHub's rate limit was reached.${said}`, "refused");
+  if (r.status === 409 || r.status === 422) return new PublishError(`The file on GitHub changed while publishing, so nothing was overwritten.\nPress "Publish now" in Settings to review it and try again.${said}`, "conflict");
+  return new PublishError(`GitHub returned an error (${r.status}) while ${what}.${said}`, "http");
+}
+/* The published file's id (sha), or null if it does not exist yet. Explains a missing repository or branch. */
+async function ghFile() {
+  const g = gh(), r = await ghCall("GET", `${ghFileUrl()}?ref=${encodeURIComponent(g.branch)}`);
+  if (r.ok) {
+    if (Array.isArray(r.data) || !r.data.sha) throw new PublishError(`"${g.path}" is a folder, not a file.\nChange the file path in Settings.`, "path");
+    return { sha: r.data.sha };
+  }
+  if (r.status !== 404) throw ghProblem(r, "reading the published file");
+  const repo = await ghCall("GET", "");
+  if (repo.status === 404) throw new PublishError(`GitHub can't find the repository "${g.repo}".\nCheck the name, and that the token was given access to this repository.`, "repo");
+  if (!repo.ok) throw ghProblem(repo, "reading the repository");
+  const branch = await ghCall("GET", `/branches/${encodeURIComponent(g.branch)}`);
+  if (branch.status === 404) throw new PublishError(`The repository has no branch named "${g.branch}".\nCheck the branch name in Settings.`, "branch");
+  if (!branch.ok) throw ghProblem(branch, "reading the branch");
+  return null;
+}
+/* What the published file holds now, so you can compare before replacing it. */
+async function ghSummary() {
+  const r = await ghCall("GET", `${ghFileUrl()}?ref=${encodeURIComponent(gh().branch)}`, { raw: true });
+  try {
+    const s = JSON.parse(r.data), cats = Object.values(s.catalog || {});
+    return { channels: cats.length, videos: cats.reduce((n, c) => n + Object.keys(c.videos || {}).length, 0), at: +s.exportedAt || 0 };
+  } catch { return null; }
+}
+const toBase64 = text => { // btoa needs plain bytes, so UTF-8 text (Korean titles) is converted in pieces
+  const bytes = new TextEncoder().encode(text); let s = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+};
+const localTotals = () => { const cats = Object.values(S.catalog).filter(c => Object.keys(c.videos || {}).length); return { channels: cats.length, videos: cats.reduce((n, c) => n + Object.keys(c.videos).length, 0) }; };
+function showPublishNote(text) {
+  S.publishNote = text;
+  document.querySelectorAll(".pubnote").forEach(el => { el.textContent = text; el.hidden = !text; });
+}
+const publishNote = () => `<p class="muted pubnote" style="white-space:pre-line" ${S.publishNote ? "" : "hidden"}>${esc(S.publishNote)}</p>`;
+/* Publishes this browser's catalog. Automatic runs never replace a file this browser did not write itself
+   (another browser, or your own manual upload): they stop and ask you to review it with "Publish now". */
+async function publishCatalog({ auto = false } = {}) {
+  if (!isAdmin() || !ghReady()) return;
+  if (S.snapshotAt) return auto ? undefined : toast("You are looking at the published catalog, not your own.\nSync a channel or import a file first, then publish.");
+  if (publishing) { publishAgain = true; return; }
+  publishing = true; showPublishNote("Publishing to GitHub...");
+  try {
+    const remote = await ghFile(), known = store.get("pub", {});
+    if (remote && (known.key !== pubKey() || known.sha !== remote.sha)) {
+      if (auto) throw new PublishError(`Automatic publishing is paused.\nThe file on GitHub was not last saved by this browser, so it was not overwritten.\nOpen Settings and press "Publish now" to review it and replace it.`, "diverged");
+      const there = await ghSummary(), here = localTotals();
+      const theirs = there ? `It has ${count(there.channels, "channel")} and ${count(there.videos, "video")}${there.at ? `, exported ${new Date(there.at).toLocaleString()}` : ""}.` : "Its contents could not be read.";
+      if (!confirm(`The file on GitHub was not last saved by this browser, or it changed since.\n${theirs}\nThis browser has ${count(here.channels, "channel")} and ${count(here.videos, "video")}.\n\nReplace it with this browser's version?`)) return showPublishNote("Publishing cancelled. The file on GitHub was not changed.");
+    }
+    const here = localTotals();
+    const put = await ghCall("PUT", ghFileUrl(), { body: { message: "Update DEPT. 404 catalog", content: toBase64(JSON.stringify(buildSnapshot())), branch: gh().branch, ...(remote && { sha: remote.sha }) } });
+    if (!put.ok || !put.data?.content?.sha) throw ghProblem(put, "saving the file");
+    store.set("pub", { key: pubKey(), sha: put.data.content.sha, at: Date.now() });
+    showPublishNote(`Published to GitHub at ${new Date().toLocaleTimeString()}: ${count(channels().length, "channel page")}, ${count(here.videos, "video")}.\nVisitors can need a few minutes to see it, because GitHub Pages keeps a copy for a while.`);
+    if (!auto) toast("Published to GitHub.");
+  } catch (e) {
+    const msg = e instanceof PublishError ? e.message : "Publishing failed for an unexpected reason.\nNothing was changed on GitHub.";
+    if (!(e instanceof PublishError)) console.error(e);
+    showPublishNote(msg); toast(msg);
+  } finally { publishing = false; if (publishAgain) { publishAgain = false; schedulePublish(); } }
+}
+/* Called after anything that changes the channel list or finishes a sync. Changes made close together are sent as one. */
+function schedulePublish() {
+  clearTimeout(pubTimer);
+  if (!isAdmin() || !ghReady() || !gh().auto) return;
+  pubTimer = setTimeout(function wait() { if (busy) pubTimer = setTimeout(wait, 3000); else publishCatalog({ auto: true }); }, 2000);
+}
+function saveGithub() {
+  const old = S.settings.github || {};
+  const repo = $("#gh-repo").value.trim().replace(/^https?:\/\/github\.com\//i, "").split("/").slice(0, 2).join("/").replace(/\.git$/i, "");
+  const branch = $("#gh-branch").value.trim() || "main", path = $("#gh-path").value.trim().replace(/^\/+/, "") || CATALOG_FILE, typed = $("#gh-token").value.trim();
+  if (!GH_REPO.test(repo)) return toast("The repository must look like owner/name.\nExample: steven/my-site (or paste its GitHub address).");
+  if (!GH_BRANCH.test(branch)) return toast("That branch name can't be used.\nIt is usually main.");
+  if (!GH_PATH.test(path)) return toast("That file path can't be used.\nExample: dept404-catalog.json (it must sit next to this page).");
+  if (typed && !GH_TOKEN.test(typed)) return toast("That doesn't look like a GitHub token.\nPaste the whole token, with no spaces.");
+  if (!typed && !old.token) return toast("Paste your GitHub token too.\nIt is saved only in this browser.");
+  S.settings.github = { repo, branch, path, token: typed || old.token, auto: $("#gh-auto").checked };
+  save("settings"); rerender(); toast("GitHub settings saved in this browser.\nPress \"Test connection\" to check them.");
+}
+async function testGithub() {
+  if (!ghReady()) return toast("Save the repository and token first.");
+  if (publishing) return;
+  publishing = true;
+  try {
+    const file = await ghFile(), repo = await ghCall("GET", ""), push = repo.data?.permissions?.push;
+    toast([`Connected to ${gh().repo}, branch "${gh().branch}".`,
+      file ? `The file "${gh().path}" exists and will be updated.` : `The file "${gh().path}" does not exist yet. The first publish will create it.`,
+      push === true ? "The token can write to this repository." : push === false ? "The token can only READ this repository.\nGive it \"Contents: Read and write\" permission, then save the new token here."
+        : "GitHub did not say whether the token can write. The first publish will show."].join("\n"));
+  } catch (e) { toast(e instanceof PublishError ? e.message : "The test failed for an unexpected reason."); }
+  finally { publishing = false; }
+}
+
 /* ---------- 8. Player (YouTube IFrame Player API) ---------- */
 let player = null, curVideo = "", skipTimer = null;
 let ytReady = null;
@@ -992,7 +1117,7 @@ function viewWatch(vid, artistId, group, sort) {
 const FIELD_LABELS = { tagline: "Tagline (the headline under the name)", intro: "Short intro (under the tagline)", about: "About text (empty = the channel's YouTube description)",
   debut: "Debut date", members: "Members", bannerUrl: "Banner image link (https, empty = YouTube banner)", avatarUrl: "Profile image link (https)" };
 const input = (name, label, value = "", extra = "") => `<label class="field">${label}<input name="${name}" value="${esc(value)}" ${extra}></label>`;
-const area = (name, label, value = "") => `<label class="field">${label}<textarea name="${name}" rows="3">${esc(value)}</textarea></label>`;
+const area = (name, label, value = "", extra = "") => `<label class="field">${label}<textarea name="${name}" rows="3" ${extra}>${esc(value)}</textarea></label>`;
 const profileFields = a => Object.entries(FIELD_LABELS).map(([k, label]) => k === "intro" || k === "about" ? area(k, label, a[k]) : input(k, label, a[k])).join("");
 const companyField = value => input("company", "Company", value, 'list="companies"') +
   `<datalist id="companies">${[...new Set(channels().map(a => a.company).filter(Boolean))].map(c => `<option value="${esc(c)}"></option>`).join("")}</datalist>`;
@@ -1005,11 +1130,13 @@ function viewManage() {
   return `${heading("Manage channels")}${notice()}
     <p class="muted">Your channel list is saved only in this browser. After changes, export a backup from <a href="#/settings">Settings</a>.</p>
     <div class="bar"><button data-act="syncall" ${off()}>Sync all channels</button><button data-act="refreshall" ${off()}>Refresh all</button></div>${logBox()}
-    <form data-form="add"><fieldset ${off()}><legend>Add a channel</legend>
-      ${input("channel", "Channel link, @handle or channel ID", "", 'required placeholder="https://www.youtube.com/@..."')}
-      ${input("name", "Name (empty = the channel's name)")}${companyField("")}
-      <details><summary>Page details (optional, you can add them later)</summary>${profileFields({})}</details>
-      <p><button>Add channel</button></p></fieldset></form>
+    ${S.batchReport ? emptyNote(S.batchReport) : ""}${publishNote()}
+    <form data-form="add"><fieldset ${off()}><legend>Add channels</legend>
+      ${area("channel", `Channel links, @handles, channel IDs or names, separated by commas (up to ${MAX_BATCH} at once)`, S.batchLeft || "", 'required placeholder="https://www.youtube.com/@TREASURE, @WINNER, Baby Monster"')}
+      <p class="muted">A plain name is tried as a handle ("Baby Monster" becomes @BabyMonster) and the result is shown so you can check it. If a name isn't found, paste the channel's link.\nEach channel costs 1 YouTube quota unit to check.</p>
+      ${companyField(S.batchCompany || "")}
+      <details><summary>Only when adding ONE channel: its name and page details (optional)</summary>${input("name", "Name (empty = the channel's name)")}${profileFields({})}</details>
+      <p><button>Add channels</button></p></fieldset></form>
     ${channels().length ? `<form data-form="member"><fieldset ${off()}><legend>Add a member page (solo videos on a group's channel)</legend>
       ${parentField("")}${input("name", "Member's name", "", "required")}${namesField("")}<p><button>Add member page</button></p></fieldset></form>` : ""}
     ${channels().map(c => `<h2><a href="${artistLink(c)}">${esc(c.name)}</a></h2><p class="muted">${esc(c.company || "No company set")}</p>${channelControls(c)}
@@ -1027,11 +1154,23 @@ function viewEdit(id) {
       <p><button>Save</button> <a href="#/manage">Cancel</a></p></fieldset></form>`;
 }
 function viewSettings() {
+  const g = gh();
   return `${heading("Settings")}${notice()}
     <p>YouTube API key (saved only in this browser)</p>
     <div class="bar"><input id="key" type="password" autocomplete="off" aria-label="YouTube API key" value="${esc(S.settings.apiKey)}" placeholder="AIza..."><button data-act="savekey" ${off()}>Save key</button></div>
     ${isAdmin() ? `<p><a class="button" href="#/manage">Manage channels →</a></p>
-      <h2>Publish and backup</h2><p class="muted">The file holds your channel list, page details, videos and category corrections. It never holds your API key.</p>
+      <h2>Publish to GitHub</h2>
+      <p class="muted">With a GitHub token, this page updates ${esc(g.path)} in your repository by itself after you add, edit or remove channels and after each sync, so you never upload the file by hand.\nCreate a "fine-grained personal access token" on GitHub (Settings, Developer settings), limited to this one repository, with the repository permission "Contents: Read and write". The token is saved only in this browser and is never put in the exported file.</p>
+      <form data-form="github" class="field-list"><fieldset ${publishing ? "disabled" : ""}>
+        ${input("repo", "Repository (owner/name, or its GitHub address)", g.repo || "", 'id="gh-repo" placeholder="your-name/your-site" autocomplete="off"')}
+        ${input("branch", "Branch", g.branch, 'id="gh-branch" autocomplete="off"')}
+        ${input("path", "Catalog file path (next to this page)", g.path, 'id="gh-path" autocomplete="off"')}
+        <label class="field">Access token<input id="gh-token" type="password" autocomplete="off" placeholder="${g.token ? "Saved. Paste a new token to replace it." : "github_pat_..."}"></label>
+        <label><input type="checkbox" id="gh-auto" ${g.auto ? "checked" : ""}> Publish automatically after channel changes and syncs</label>
+        <div class="bar"><button>Save GitHub settings</button>
+          ${ghReady() ? `<button type="button" data-act="testgh">Test connection</button><button type="button" data-act="publishgh">Publish now</button><button type="button" data-act="rmgh">Remove token</button>` : ""}</div>
+      </fieldset></form>${publishNote()}
+      <h2>Publish by hand and backup</h2><p class="muted">The file holds your channel list, page details, videos and category corrections. It never holds your API key or GitHub token.\nCategory corrections you make are sent to GitHub with the next automatic publish or when you press "Publish now".</p>
       <div class="bar"><button data-act="export" ${off()}>Export ${CATALOG_FILE}</button><button data-act="import" ${off()}>Import a catalog file</button><button data-act="clear" ${off()}>Clear saved videos</button></div>
       <input type="file" id="snapfile" accept=".json,application/json" hidden>` : ""}`;
 }
@@ -1072,7 +1211,7 @@ async function runJob(sources, job) {
       log(`== ${src.name} ==`);
       if (STOP_EVERYTHING.includes(await job(src)) || stopAll) break;
     }
-  } finally { busy = false; refreshJobScreen(); }
+  } finally { busy = false; refreshJobScreen(); schedulePublish(); }
 }
 /* A short permanent id made from the name. */
 function newId(name) {
@@ -1081,33 +1220,79 @@ function newId(name) {
   while (artistById(id) || S.catalog[id] || badKey(id)) id = base + n++;
   return id;
 }
-function saveArtists() { keepSnapshot(); S.artists = cleanArtists(S.artists); save("artists"); invalidate(); }
+function saveArtists() { keepSnapshot(); S.artists = cleanArtists(S.artists); save("artists"); invalidate(); schedulePublish(); }
 /* The new page can show YouTube's name and pictures before the first sync. */
 const startCatalog = (record, ch) => ({ ...newCatalog(record), channelId: ch.id, channelTitle: ch.snippet.title,
   uploadsId: ch.contentDetails.relatedPlaylists.uploads, info: channelInfo(ch), refreshedAt: Date.now() });
 /* Asks YouTube about a pasted channel before anything is changed, so a mistyped link never creates an empty
-   page or removes saved videos. Returns nothing (after saying why) if the channel can't be used. */
+   page or removes saved videos. Gives back { ch } (the channel) or { problem } (why it can't be used).
+   "stop" means YouTube itself is refusing (quota, key), so trying the next channel would fail the same way. */
+async function lookupChannel(ref, ownId = "") {
+  const dup = channels().find(a => a.id !== ownId && sameChannel(a.channel, ref.channelId || ref.handle));
+  if (dup) return { problem: `That channel is already added as "${dup.name}".` };
+  let ch;
+  try { ch = await findChannel(ref); }
+  catch (e) { return { problem: e.message, stop: STOP_EVERYTHING.includes(e.code) }; }
+  const twin = channels().find(a => a.id !== ownId && S.catalog[a.id]?.channelId === ch.id); // the same channel written another way
+  return twin ? { problem: `That channel is already added as "${twin.name}" (written another way).` } : { ch };
+}
 async function checkNewChannel(ref, ownId = "") {
-  const used = a => { toast(`That channel is already added as "${a.name}".\nNothing was changed.`); };
-  const dup = channels().find(a => a.id !== ownId && sameChannel(a.channel, ref.channelId || ref.handle)); if (dup) return used(dup);
   busy = true; cancelSync = false; unlockForms();
   try {
-    const ch = await findChannel(ref);
-    const twin = channels().find(a => a.id !== ownId && S.catalog[a.id]?.channelId === ch.id); // the same channel written another way
-    return twin ? used(twin) : ch;
-  } catch (e) { toast(e.message); }
-  finally { busy = false; unlockForms(); }
+    const found = await lookupChannel(ref, ownId);
+    if (found.problem) return toast(`${found.problem}\nNothing was changed.`);
+    return found.ch;
+  } finally { busy = false; unlockForms(); }
 }
-async function addChannel(fields) {
-  const ref = parseChannelRef(fields.channel);
-  if (!ref) return toast("That isn't a channel link, @handle or channel ID.\nExample: https://www.youtube.com/@TREASURE");
-  const ch = await checkNewChannel(ref); if (!ch) return;
-  const name = fields.name.trim() || ch.snippet.title;
-  const record = cleanArtists([{ ...fields, id: newId(name), name, channel: ref.channelId || ref.handle }])[0];
-  if (!record) return toast("That channel could not be added.\nGive it a name and try again.");
-  keepSnapshot(); S.artists.push(record); S.catalog[record.id] = startCatalog(record, ch);
-  saveArtists(); save("catalog");
-  location.hash = artistLink(record); toast(`${record.name} was added.\nPress "Sync new videos" to load its videos.`);
+
+const MAX_BATCH = 10; // channels per "Add channels" press
+/* "https://www.youtube.com/@TREASURE, WINNER, Baby Monster" becomes three entries: split at commas and line breaks. */
+const splitEntries = text => String(text || "").split(/[,\n]+/).map(s => s.trim()).filter(Boolean);
+/* An entry can be a link, an @handle, a channel ID, or a plain name. A plain name is tried as a handle
+   ("Baby Monster" becomes @BabyMonster), which YouTube checks. A name is a guess, so the result is reported. */
+function refFor(entry) {
+  const direct = parseChannelRef(entry);
+  if (direct && !/\s/.test(entry)) return { ref: direct };
+  const joined = entry.replace(/\s+/g, "");
+  const guess = !/[/:]/.test(entry) && /^@?[\w.-]{3,}$/.test(joined) ? parseChannelRef("@" + joined.replace(/^@/, "")) : null;
+  return guess ? { ref: guess, guessed: true } : {};
+}
+/* Adds up to MAX_BATCH channels one after another. Each is checked with YouTube (1 quota unit) first.
+   One bad entry never stops the others, and the report says exactly what happened to each. */
+async function addChannels(fields) {
+  const entries = splitEntries(fields.channel);
+  if (!entries.length) return toast("Enter at least one channel link, @handle or name.");
+  if (entries.length > MAX_BATCH) return toast(`You entered ${entries.length} channels, but one batch can hold at most ${MAX_BATCH}.\nNothing was added. Split them into smaller batches.`);
+  const one = entries.length === 1, details = one ? fields : { company: fields.company }; // name and page details only make sense for one channel
+  const added = [], failed = [], seen = new Set();
+  let halted = false;
+  busy = true; cancelSync = false; unlockForms();
+  try {
+    for (const entry of entries) {
+      if (halted) { failed.push([entry, "Not tried, because YouTube stopped answering the earlier lookups."]); continue; }
+      const { ref, guessed } = refFor(entry);
+      if (!ref) { failed.push([entry, "That isn't a channel link, @handle or channel name I can look up.\n  Paste the channel's link instead. Example: https://www.youtube.com/@TREASURE"]); continue; }
+      const key = (ref.channelId || ref.handle).toLowerCase();
+      if (seen.has(key)) { failed.push([entry, "Typed twice in this batch."]); continue; }
+      seen.add(key);
+      const found = await lookupChannel(ref);
+      if (found.problem) { failed.push([entry, found.problem]); halted = !!found.stop; continue; }
+      const name = details.name?.trim() || found.ch.snippet.title;
+      const record = cleanArtists([{ ...details, id: newId(name), name, channel: ref.channelId || ref.handle }])[0];
+      if (!record) { failed.push([entry, "It could not be added. Give it a name and try again."]); continue; }
+      keepSnapshot(); S.artists.push(record); S.catalog[record.id] = startCatalog(record, found.ch);
+      saveArtists(); save("catalog");
+      added.push({ record, note: guessed ? `looked up "${entry}" as ${ref.handle}, check that it is the right channel` : "" });
+    }
+  } finally { busy = false; unlockForms(); }
+  const lines = [];
+  if (added.length) lines.push(`Added ${count(added.length, "channel")}:`, ...added.map(a => `  • ${a.record.name}${a.note ? ` (${a.note})` : ""}`));
+  if (failed.length) lines.push(...(added.length ? [""] : []), `Not added (${failed.length}):`, ...failed.map(([e, why]) => `  • ${e}: ${why}`));
+  S.batchReport = lines.join("\n"); S.batchLeft = failed.map(f => f[0]).join(", "); S.batchCompany = failed.length ? fields.company : "";
+  if (one && added.length) { location.hash = artistLink(added[0].record); return toast(`${added[0].record.name} was added.\nPress "Sync new videos" to load its videos.`); }
+  rerender(); // shows the report, the new channels, and the entries that still need fixing
+  toast(failed.length && !added.length ? failed.map(f => f[1].split("\n")[0]).join("\n") + "\nNothing was added."
+    : `${count(added.length, "channel")} added${failed.length ? `, ${failed.length} not added (see the list on this page)` : ""}.\nPress "Sync all channels" to load their videos.`);
 }
 function addMember(fields) {
   const name = fields.name.trim(), parent = artistById(fields.parent);
@@ -1159,6 +1344,9 @@ document.addEventListener("click", e => {
   else if (act === "follow") { S.follows = S.follows.includes(id) ? S.follows.filter(x => x !== id) : [...S.follows, id]; save("follows"); rerender(); }
   else if (act === "remove") removeArtist(id);
   else if (act === "savekey") { S.settings.apiKey = $("#key").value.trim(); save("settings"); rerender(); toast(S.settings.apiKey ? "API key saved in this browser." : "API key removed from this browser."); }
+  else if (act === "testgh") testGithub();
+  else if (act === "publishgh") publishCatalog();
+  else if (act === "rmgh") { delete S.settings.github.token; save("settings"); clearTimeout(pubTimer); rerender(); toast("The GitHub token was removed from this browser.\nAutomatic publishing is off until you save a new one."); }
   else if (act === "export") { downloadJson(buildSnapshot(), CATALOG_FILE, false); toast(`Saved ${CATALOG_FILE}.\nPut it next to this page on your website, and visitors will see your catalog.`); }
   else if (act === "import") $("#snapfile").click();
   else if (act === "clear" && confirm("Remove the saved videos from this browser?\nYou will need to sync again. Your channel list, page details and category corrections are kept.")) {
@@ -1169,7 +1357,8 @@ document.addEventListener("submit", e => {
   const form = e.target; if (!form.dataset.form) return;
   e.preventDefault(); if (busy) return;
   const fields = Object.fromEntries(new FormData(form));
-  if (form.dataset.form === "add") addChannel(fields);
+  if (form.dataset.form === "github") saveGithub();
+  else if (form.dataset.form === "add") addChannels(fields);
   else if (form.dataset.form === "member") addMember(fields);
   else saveEdit(form.dataset.id, fields);
 });
