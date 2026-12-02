@@ -281,6 +281,8 @@ const CATEGORIES = { // also the order of the category links on an artist page
   hits: "Hits (view milestones)", teaser: "Teasers", behind: "Behind the scenes", variety: "Variety", other: "Other"
 };
 const CATALOG_FILE = "dept404-catalog.json"; // the published file visitors load, kept next to this page
+/* Visitors try these names in order, so a file saved as "catalog.json" is found too. */
+const CATALOG_NAMES = [CATALOG_FILE, "catalog.json"];
 
 /* ---------- 2. Helpers ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -911,8 +913,17 @@ let loading = false;
 const hasLocalCatalog = () => Object.values(S.catalog).some(c => Object.keys(c.videos || {}).length);
 async function loadSnapshot() {
   try {
-    const res = await fetch(CATALOG_FILE, { cache: "no-cache" });
-    const clean = res.ok ? cleanSnapshot(await res.json()) : null;
+    let clean = null, why = "";
+    for (const name of CATALOG_NAMES) {
+      try {
+        const res = await fetch(name, { cache: "no-cache" });
+        if (!res.ok) { why ||= `"${name}" was not found next to this page (error ${res.status}).`; continue; }
+        clean = cleanSnapshot(await res.json());
+        if (clean) break;
+        why = `"${name}" was found, but it is not a usable DEPT. 404 catalog (wrong format, or nothing in it passed the safety checks).`;
+      } catch { why = `"${name}" was found, but it could not be read (it may be cut off or not valid JSON).`; }
+    }
+    if (!clean && why && !hasLocalCatalog()) S.loadWhy = why;
     if (clean) {
       const old = dropExpired(clean.catalog, clean.artists || S.artists);
       if (old.length) S.notice = `The published catalog for ${old.join(", ")} is more than 30 days old, so those videos are not shown.\nIf this is your site, sync and publish it again.`;
@@ -1031,6 +1042,7 @@ function saveGithub() {
   const branch = $("#gh-branch").value.trim() || "main", path = $("#gh-path").value.trim().replace(/^\/+/, "") || CATALOG_FILE, typed = $("#gh-token").value.trim();
   if (!GH_REPO.test(repo)) return toast("The repository must look like owner/name.\nExample: steven/my-site (or paste its GitHub address).");
   if (!GH_BRANCH.test(branch)) return toast("That branch name can't be used.\nIt is usually main.");
+  if (!CATALOG_NAMES.includes(path)) toast(`Visitors only look for "${CATALOG_FILE}" or "catalog.json" next to this page.\nYou chose "${path}", so visitors will not find it. Change the path back if you want them to see your catalog.`);
   if (!GH_PATH.test(path)) return toast("That file path can't be used.\nExample: dept404-catalog.json (it must sit next to this page).");
   if (typed && !GH_TOKEN.test(typed)) return toast("That doesn't look like a GitHub token.\nPaste the whole token, with no spaces.");
   if (!typed && !old.token) return toast("Paste your GitHub token too.\nIt is saved only in this browser.");
@@ -1180,7 +1192,7 @@ function viewHome() {
   if (!lib.all.length) return heading("DEPT. 404") + notice() + following + (pages.length ? `<h2>Artists</h2>${tiles(pages)}` : "") +
     emptyNote(!pages.length ? "No channels yet.\nSave your API key in Settings, then add a channel on the Manage channels page." : isAdmin()
       ? "No videos yet.\nOpen Manage channels and press \"Sync all channels\"."
-      : "No videos yet.\nIf this is your site, open Settings, save your YouTube API key, then sync.\nIf you are visiting, the catalog has not been published yet.");
+      : `No videos yet.\nIf this is your site, open Settings, save your YouTube API key, then sync.\nIf you are visiting, the catalog has not been published yet.${S.loadWhy ? "\n\nWhy it did not load: " + S.loadWhy : ""}`);
   const newest = a => lib.byArtist.get(a.id)?.[0]?.pub || 0;
   return notice() + featured(lib) + following +
     `<h2>Latest transmissions</h2>${videoList(lib.all.slice(0, 10), { artist: true })}` +
