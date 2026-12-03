@@ -233,6 +233,17 @@ a.thumb:hover img { transform: scale(1.04); }
 /* ----- library ----- */
 button.link { background: none; border: 0; padding: 0; margin-top: 4px; color: var(--violet-hi); font-size: 13px; cursor: pointer; }
 .watch .actions, .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0; }
+/* ----- Wikipedia section ----- */
+.wiki { margin: 18px 0 8px; max-width: 760px; }
+.wiki p { white-space: pre-line; }
+.wiki .extract { line-height: 1.65; margin: 0 0 16px; }
+.wiki .source { font-size: 12px; margin-top: 10px; }
+table.info { width: 100%; border-collapse: separate; border-spacing: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+table.info caption { caption-side: top; text-align: center; font-weight: 800; padding: 12px 14px; background: var(--panel2); border: 1px solid var(--line); border-bottom: 0; border-radius: 12px 12px 0 0; }
+table.info th, table.info td { text-align: left; vertical-align: top; padding: 10px 14px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+table.info th { width: 34%; font-weight: 700; }
+.info-more { margin-top: 8px; }
+.info-more summary { cursor: pointer; color: var(--violet-hi); margin-bottom: 8px; }
 </style>
 </head>
 <body>
@@ -903,7 +914,11 @@ function cleanCompanies(list) {
   const out = [], seen = new Set();
   for (const c of list.slice(0, 300)) {
     const name = str(c?.name, 80).trim();
-    if (name && !badKey(name) && !seen.has(name)) { seen.add(name); out.push({ name, parent: str(c.parent, 80).trim() }); }
+    if (name && !badKey(name) && !seen.has(name)) {
+      seen.add(name);
+      const wiki = cleanWikiTitle(str(c.wiki, 200));
+      out.push({ name, parent: str(c.parent, 80).trim(), ...(wiki && { wiki }) });
+    }
   }
   const byName = new Map(out.map(c => [c.name, c]));
   for (const c of out) {
@@ -1280,7 +1295,7 @@ function viewArtists(company) {
   if (company) {
     const names = companyFamily(company).filter(c => known.includes(c)), up = parentCompany(company);
     const body = names.map(c => c === company ? section(c) : `<h2>${companyLink(c)}</h2>${section(c) || emptyNote("No artists here yet.")}`).join("");
-    return heading(company) + `<p>${up ? `Part of ${companyLink(up)} · ` : ""}<a href="#/companies">All companies</a></p>` +
+    return heading(company) + `<p>${up ? `Part of ${companyLink(up)} · ` : ""}<a href="#/companies">All companies</a></p>` + wikiSection(company) +
       (names.length && (body.trim() || subCompanies(company).length) ? body : emptyNote("No artists here yet."));
   }
   return heading("Artists") + (known.map(c => channelsOfCompany(c).length ? `<h2>${companyLink(c)}</h2>${section(c)}` : "").join("") || emptyNote("No artists here yet."));
@@ -1573,6 +1588,107 @@ function newPlaylist(name) {
   S.library.playlists.push(pl); saveLibrary(); return pl;
 }
 
+/* ----- Wikipedia details on a company page ----- */
+/* A company page shows the short summary and the info box from the company's English Wikipedia article.
+   They are fetched live by whoever opens the page (only the article title is sent, no key is needed) and
+   remembered in this browser, so each article is fetched at most once every two weeks. */
+const WIKI_TTL = 14 * 864e5, WIKI_MISSING_TTL = 864e5, WIKI_ROWS_SHOWN = 8;
+const WIKI_PAGE = /^https:\/\/en\.wikipedia\.org\/wiki\/[^\s"'<>]+$/;
+/* What you may type for a company's article: a title, or an en.wikipedia.org link. "none" hides the section.
+   Gives back the title, "" for empty, or null when it can't be an article title. */
+function cleanWikiTitle(input) {
+  let t = String(input ?? "").trim();
+  if (!t) return "";
+  const link = t.match(/^https?:\/\/en\.(?:m\.)?wikipedia\.org\/wiki\/([^?#]+)/i);
+  if (link) { try { t = decodeURIComponent(link[1]); } catch { return null; } }
+  else if (/^https?:\/\//i.test(t)) return null; // only English Wikipedia articles
+  t = t.replace(/_/g, " ").trim();
+  return t.length <= 200 && !/[#<>[\]{}|]/.test(t) ? t : null;
+}
+const wikiTitleFor = name => {
+  const set = S.companies.find(c => c.name === name)?.wiki || "";
+  return /^none$/i.test(set) ? "" : set || name;
+};
+const squeeze = s => s.replace(/\s+/g, " ").replace(/\s+,/g, ",").trim();
+/* The rows of the article's info box (the table on the right of a Wikipedia article), as plain text.
+   The page is read in an inert document: nothing in it runs or loads, and only its text is kept. */
+function parseInfobox(html) {
+  const doc = new DOMParser().parseFromString(String(html), "text/html"), box = doc.querySelector("table.infobox"), rows = [];
+  if (!box) return rows;
+  for (const tr of box.querySelectorAll("tr")) {
+    if (tr.closest("table") !== box) continue; // a table inside the info box is skipped
+    const th = [...tr.children].find(c => c.tagName === "TH"), td = [...tr.children].find(c => c.tagName === "TD");
+    if (!th || !td) continue; // title and picture rows have no label and value pair
+    td.querySelectorAll("sup, style, script, .reference, .noprint, .mw-empty-elt, .bday, [style*='display:none']").forEach(x => x.remove());
+    td.querySelectorAll("br").forEach(x => x.replaceWith(", "));
+    td.querySelectorAll("li").forEach(x => x.append(", "));
+    const label = squeeze(th.textContent), value = squeeze(td.textContent).replace(/(,\s*)+$/, "");
+    if (label && value) rows.push([label.slice(0, 60), value.slice(0, 400)]);
+  }
+  return rows.slice(0, 30);
+}
+/* Asks Wikipedia. Gives { missing } when there is no usable article, a full record, or throws when it could not be reached. */
+async function fetchWiki(title) {
+  const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 12000), page = encodeURIComponent(title.replace(/ /g, "_"));
+  try {
+    const res = await fetch(`https://en.wikipedia.org/api/rest_v1/page/summary/${page}?redirect=true`, { signal: ctl.signal });
+    if (res.status === 404) return { missing: true };
+    if (!res.ok) throw new Error(`Wikipedia answered ${res.status}`);
+    const s = await res.json();
+    if (s.type === "disambiguation" || typeof s.extract !== "string" || !s.extract.trim()) return { missing: true };
+    const record = { title: str(s.title, 200) || title, extract: str(s.extract, 1500).trim(), rows: [],
+      url: WIKI_PAGE.test(s.content_urls?.desktop?.page || "") ? s.content_urls.desktop.page : `https://en.wikipedia.org/wiki/${page}` };
+    try { // the info box is a bonus: without it the summary still shows
+      const api = `https://en.wikipedia.org/w/api.php?action=parse&page=${encodeURIComponent(record.title.replace(/ /g, "_"))}&prop=text&section=0&redirects=1&disableeditsection=1&disablelimitreport=1&disabletoc=1&format=json&formatversion=2&origin=*`;
+      const r2 = await fetch(api, { signal: ctl.signal });
+      if (r2.ok) record.rows = parseInfobox((await r2.json())?.parse?.text || "");
+    } catch { /* keep the summary */ }
+    return record;
+  } finally { clearTimeout(timer); }
+}
+const wikiCache = () => store.get("wiki", {});
+function wikiRemembered(title) {
+  const hit = wikiCache()[title];
+  return hit && typeof hit === "object" ? hit : null;
+}
+const wikiFresh = hit => hit && Date.now() - hit.at < (hit.data?.missing ? WIKI_MISSING_TTL : WIKI_TTL);
+function wikiRemember(title, data) {
+  const all = wikiCache(); all[title] = { at: Date.now(), data };
+  const keep = Object.entries(all).sort((a, b) => b[1].at - a[1].at).slice(0, 40); // only the 40 newest articles are kept
+  store.set("wiki", Object.fromEntries(keep));
+}
+function wikiHtml(d, name) {
+  if (d === undefined) return `<p class="muted">Loading details from Wikipedia...</p>`;
+  if (d === null) return `<p class="muted">Wikipedia details are not available right now.\nThey appear here when your browser can reach Wikipedia.</p>`;
+  if (d.missing) return isAdmin() ? `<p class="muted">No Wikipedia article was found for "${esc(wikiTitleFor(name))}".\nOn Manage channels, under Companies and labels, type the article's exact title or link for ${esc(name)}, or type "none" to hide this section.</p>` : "";
+  const shown = d.rows.slice(0, WIKI_ROWS_SHOWN), more = d.rows.slice(WIKI_ROWS_SHOWN);
+  const table = rows => rows.map(([k, v]) => `<tr><th scope="row">${esc(k)}</th><td>${esc(v)}</td></tr>`).join("");
+  return `<p class="extract">${esc(d.extract)}</p>
+    ${d.rows.length ? `<table class="info"><caption>${esc(d.title)}</caption><tbody>${table(shown)}</tbody></table>
+      ${more.length ? `<details class="info-more"><summary>Show ${more.length} more</summary><table class="info"><tbody>${table(more)}</tbody></table></details>` : ""}` : ""}
+    <p class="muted source">From <a href="${esc(d.url)}" target="_blank" rel="noopener">Wikipedia, the free encyclopedia</a> (article "${esc(d.title)}"), shortened, under
+      <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener">CC BY-SA 4.0</a>.</p>`;
+}
+const wikiLoading = new Set();
+async function wikiFill(name, title) {
+  if (wikiLoading.has(title)) return;
+  wikiLoading.add(title);
+  let data = null;
+  try { data = await fetchWiki(title); wikiRemember(title, data); }
+  catch { const old = wikiRemembered(title); data = old?.data ?? null; } // an old copy is better than nothing
+  finally { wikiLoading.delete(title); }
+  const box = $("#wiki");
+  if (box && box.dataset.name === name) box.innerHTML = wikiHtml(data, name);
+}
+/* The section on a company page. Fresh remembered details show at once, otherwise they load in the background. */
+function wikiSection(name) {
+  const title = name === "Other artists" ? "" : wikiTitleFor(name);
+  if (!title) return "";
+  const hit = wikiRemembered(title), fresh = wikiFresh(hit);
+  if (!fresh) setTimeout(() => wikiFill(name, title), 0);
+  return `<section class="wiki" id="wiki" data-name="${esc(name)}">${wikiHtml(hit ? hit.data : undefined, name)}</section>`;
+}
+
 /* ----- managing channels ----- */
 const FIELD_LABELS = { tagline: "Tagline (the headline under the name)", intro: "Short intro (under the tagline)", about: "About text (empty = the channel's YouTube description)",
   debut: "Debut date", members: "Members", bannerUrl: "Banner image link (https, empty = YouTube banner)", avatarUrl: "Profile image link (https)" };
@@ -1592,12 +1708,14 @@ const groupField = c => linkedTo(c.id).length ? `<p class="muted">Other channels
   : `<label class="field">Part of a group (for a member's own channel)<select data-memberof="${c.id}" ${off()}><option value="">Not part of a group</option>${channels().filter(x => x.id !== c.id && !x.memberOf)
     .map(x => `<option value="${x.id}" ${x.id === c.memberOf ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label>`;
 const companyManager = () => `<h2>Companies and labels</h2>
+  <p class="muted">Each company page shows a short summary and info box from Wikipedia. If a company shows the wrong article or none, type the article's exact title or link in its "Wikipedia article" box (or "none" to hide it).</p>
   <p class="muted">Use this when a label belongs to a bigger company. For example, make "XY Label" part of "HYBE", then give a channel the company "XY Label".\nThe label's page then says it is part of HYBE, and HYBE's page lists the label's artists too.</p>
   <form data-form="company"><fieldset ${off()}><legend>Add a company or label</legend>
     ${input("name", "Name", "", 'required list="companies"')}
     <label class="field">Part of (leave empty for a top-level company)<select name="parent">${companyOptions("")}</select></label>
     <p><button>Save company</button></p></fieldset></form>
   ${companyNames().filter(c => c !== "Other artists").map(c => `<div class="bar"><b>${esc(c)}</b><label>Part of <select data-cparent="${esc(c)}" aria-label="${esc(c)} is part of" ${off()}>${companyOptions(parentCompany(c), c)}</select></label>
+    <label>Wikipedia article <input data-cwiki="${esc(c)}" value="${esc(S.companies.find(x => x.name === c)?.wiki || "")}" placeholder="${esc(c)}" maxlength="200" aria-label="Wikipedia article for ${esc(c)}" ${off()}></label><a href="#/artists/${encodeURIComponent(c)}">View page</a>
     ${S.companies.some(x => x.name === c) ? `<button data-act="rmcompany" data-id="${esc(c)}" ${off()}>Forget link</button>` : ""}</div>`).join("")}`;
 function viewManage() {
   if (!isAdmin()) return needKey();
@@ -1831,9 +1949,19 @@ function setCompanyParent(name, parent) {
   S.companies.find(c => c.name === name).parent = parent;
   commitCompanies(parent ? `${name} is now part of ${parent}.` : `${name} is now a top-level company.`);
 }
+/* Sets which Wikipedia article a company page shows. Empty goes back to the company's own name; "none" hides the section. */
+function setCompanyWiki(name, typed) {
+  const wiki = cleanWikiTitle(typed);
+  if (wiki === null) return toast("That can't be a Wikipedia article.\nType the article's title (for example: Source Music) or its en.wikipedia.org link.\nNothing was changed.");
+  keepSnapshot(); ensureCompany(name);
+  const entry = S.companies.find(c => c.name === name);
+  if (wiki) entry.wiki = wiki; else delete entry.wiki;
+  commitCompanies(!wiki ? `${name} now uses the Wikipedia article with its own name.` : /^none$/i.test(wiki) ? `The Wikipedia section is hidden for ${name}.`
+    : `${name} now uses the Wikipedia article "${wiki}".\nOpen its company page to check that it is the right one.`);
+}
 function removeCompanyLink(name) {
   const entry = S.companies.find(c => c.name === name); if (!entry) return;
-  if (!confirm(`Forget the link for ${name}?\nChannels keep their company name. ${name} stops being part of ${entry.parent || "another company"}, and its own sub-labels move up one level.`)) return;
+  if (!confirm(`Forget the saved settings for ${name}?\nChannels keep their company name, and the Wikipedia article goes back to the company's own name. ${name} stops being part of ${entry.parent || "another company"}, and its own sub-labels move up one level.`)) return;
   keepSnapshot();
   for (const c of S.companies) if (c.parent === name) c.parent = entry.parent;
   S.companies = S.companies.filter(c => c !== entry);
@@ -1933,6 +2061,7 @@ document.addEventListener("change", async e => {
     $("#libactions")?.querySelector("[data-addpl]")?.replaceWith(Object.assign(document.createElement("div"), { innerHTML: playlistPicker(vid) }).firstElementChild);
   }
   else if (el.dataset.memberof) setMemberOf(el.dataset.memberof, el.value);
+  else if (el.dataset.cwiki) setCompanyWiki(el.dataset.cwiki, el.value);
   else if (el.dataset.cparent) setCompanyParent(el.dataset.cparent, el.value);
   else if (el.dataset.sort) location.hash = `#/artist/${el.dataset.sort}/${el.value}`;
   else if (el.dataset.cat) {
