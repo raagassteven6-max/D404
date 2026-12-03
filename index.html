@@ -230,6 +230,9 @@ a.thumb:hover img { transform: scale(1.04); }
   .results > aside { position: static; order: -1; }
   .rail .nav.desk { display: none; }
 }
+/* ----- library ----- */
+button.link { background: none; border: 0; padding: 0; margin-top: 4px; color: var(--violet-hi); font-size: 13px; cursor: pointer; }
+.watch .actions, .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0; }
 </style>
 </head>
 <body>
@@ -349,6 +352,7 @@ const store = {
 };
 const S = {
   settings: { apiKey: "", autoNext: true, ...store.get("settings", {}) },
+  library: { history: [], favorites: [], later: [], playlists: [] }, // watch history, favorites, watch later, your playlists (this browser only)
   companies: [],                         // company and label links: { name, parent } (a sub-label names the company it is part of)
   artists: [],                           // your channel and member pages, with the details you typed (never expires)
   follows: [].concat(store.get("follows", [])), // pages this browser follows
@@ -420,6 +424,7 @@ async function initStorage() {
   const saved = store.get("artists", null);
   S.artists = Array.isArray(saved) ? cleanArtists(saved) : DEFAULT_ARTISTS.map(a => ({ ...a }));
   S.companies = cleanCompanies(store.get("companies", []));
+  S.library = cleanLibrary(store.get("library", {}));
   try { await idb.open(); idbOk = true; } catch { idbOk = false; }
   if (idbOk) {
     try { S.catalog = (await idb.get("catalog")) || {}; } catch { idbOk = false; }
@@ -837,6 +842,7 @@ const SORTS = {
 };
 /* The videos a page shows. group is "all", a category, or "c:<key>" for one "More from" collection. */
 function listFor(artistId, group, sort = "latest") {
+  if (artistId === "me") return libraryVideos(group); // the queue comes from a Library list
   const mine = buildLibrary().byArtist.get(artistId) || [];
   const list = group === "all" ? mine
     : group.startsWith("c:") ? collectionsFor(artistId).find(c => c.key === group.slice(2))?.videos || []
@@ -1214,9 +1220,9 @@ const videoCount = a => buildLibrary().byArtist.get(a.id)?.length || 0;
 const companyNames = () => [...new Set([...channels().map(companyOf), ...S.companies.map(c => c.name)])];
 const topCompanies = () => companyNames().filter(c => !parentCompany(c));
 
-function videoRow(v, { current = "", edit = false, by = "", artist = false, from = null } = {}) {
+function videoRow(v, { current = "", edit = false, by = "", artist = false, from = null, forget = "", stamps = null } = {}) {
   const link = esc(watchLink(v.id, from));
-  const details = [by || (artist ? v.source.name : ""), v.pub ? ago(v.pub) : "", v.emb ? "" : "YouTube only"].filter(Boolean).join(" · ");
+  const details = [by || (artist ? v.source.name : ""), stamps?.get(v.id) || (v.pub ? ago(v.pub) : ""), v.emb ? "" : "YouTube only"].filter(Boolean).join(" · ");
   const auto = edit ? classify(v) : "";
   const menu = edit ? `<details class="menu"><summary aria-label="Options for ${esc(v.t)}">⋮</summary><div class="pop">
     <select data-cat="${esc(v.id)}" aria-label="Category for ${esc(v.t)}">${Object.entries(CATEGORIES).map(([k, label]) =>
@@ -1224,7 +1230,7 @@ function videoRow(v, { current = "", edit = false, by = "", artist = false, from
     <a target="_blank" rel="noopener" href="https://www.youtube.com/watch?v=${esc(v.id)}">Open on YouTube</a></div></details>` : "";
   return `<li class="${v.id === current ? "now" : ""}">
     <a class="thumb" href="${link}" tabindex="-1">${v.th ? `<img loading="lazy" src="${esc(v.th)}" alt="">` : ""}<span class="badge" data-c="${v.category}">${CATEGORIES[v.category]}</span>${v.dur ? `<span class="dur">${fmtDur(v.dur)}</span>` : ""}</a>
-    <div class="info"><a href="${link}">${esc(v.t)}</a><div class="muted">${esc(details)}</div></div>${menu}</li>`;
+    <div class="info"><a href="${link}">${esc(v.t)}</a><div class="muted">${esc(details)}</div>${forget ? `<button class="link" data-act="unlist" data-list="${esc(forget)}" data-id="${v.id}" aria-label="Remove ${esc(v.t)} from this list">Remove</button>` : ""}</div>${menu}</li>`;
 }
 const videoList = (list, opts, layout = "grid") => `<ul class="list ${layout}">${list.map(v => videoRow(v, opts)).join("")}</ul>`;
 const showMore = total => total > shown ? `<button data-act="showmore">Show ${Math.min(MORE, total - shown)} more (${total - shown} left)</button>` : "";
@@ -1367,12 +1373,16 @@ function viewCollections(id) {
 }
 function viewWatch(vid, artistId, group, sort) {
   const v = buildLibrary().byId.get(vid); if (!v) return notFound();
-  const fits = artistById(artistId) && listFor(artistId, group || "all", sort).some(x => x.id === vid);
+  const fits = (artistId === "me" || artistById(artistId)) && listFor(artistId, group || "all", sort).some(x => x.id === vid);
   playing = fits ? { artist: artistId, group: group || "all", sort: sort || "latest" } : null;
   const { list, prev, next } = queueFor(vid), i = list.findIndex(x => x.id === vid);
-  const artist = fits ? artistById(artistId) : v.source, inCollection = playing?.group.startsWith("c:"), inPlaylist = playing?.group.startsWith("p:");
+  const fromLibrary = fits && artistId === "me";
+  if (!(fromLibrary && group === "l:history")) recordWatch(vid); // watching from the history list must not reshuffle it under you
+  const artist = fits && !fromLibrary ? artistById(artistId) : v.source, inCollection = playing?.group.startsWith("c:"), inPlaylist = playing?.group.startsWith("p:");
   const part = playing ? playing.group : v.category;
-  const back = inPlaylist
+  const back = fromLibrary
+    ? `<a href="${part.startsWith("l:pl:") ? `#/library/playlists/${encodeURIComponent(part.slice(5))}` : `#/library/${part.slice(2)}`}">My Library: ${esc(part.startsWith("l:pl:") ? playlistOf(part.slice(5))?.name || "playlist" : LIB_TABS[part.slice(2)] || "")}</a>`
+    : inPlaylist
     ? `<a href="#/playlist/${artist.id}/${encodeURIComponent(part.slice(2))}">${esc(artist.name)}: ${esc(S.catalog[sourceOf(artist).id]?.playlists?.[part.slice(2)]?.title || "playlist")}</a>`
     : inCollection
     ? `<a href="#/collection/${artist.id}/${encodeURIComponent(part.slice(2))}">${esc(artist.name)}: ${esc(collectionsFor(artist.id).find(c => c.key === part.slice(2)).name)}</a>`
@@ -1381,6 +1391,7 @@ function viewWatch(vid, artistId, group, sort) {
   return `<div class="watch"><div><div class="player" id="player"><div id="yt"></div></div><h1>${esc(v.t)}</h1>
     <div class="bar">${prev ? `<a href="${esc(watchLink(prev.id, playing))}">← Previous</a>` : ""}${next ? `<a href="${esc(watchLink(next.id, playing))}">Next →</a>` : ""}
       ${back}<label><input type="checkbox" id="autonext" ${S.settings.autoNext ? "checked" : ""}> Play next automatically</label></div>
+    <div class="actions" id="libactions">${toggleButton("favorites", vid)}${toggleButton("later", vid)}${playlistPicker(vid)}</div>
 </div>
     <aside class="upnext"><h2>Up next</h2>${videoList(list.slice(Math.max(0, i - 2), i + 20), { current: vid, from: playing }, "queue")}</aside></div>`;
 }
@@ -1476,6 +1487,92 @@ function viewPlaylist(artistId, plid) {
     <div class="bar"><a class="button play" href="${esc(watchLink(list[0].id, from))}">▶ Play All</a></div>${videoList(list.slice(0, shown), { artist: true, from })}${showMore(list.length)}`;
 }
 
+/* ----- My Library: watch history, favorites, watch later and your own playlists ----- */
+/* Saved only in this browser, and only as video IDs and times. Titles and pictures are read from the catalog, so
+   a video that leaves the catalog simply stops showing. */
+const LIB_LIMITS = { history: 200, favorites: 2000, later: 2000, playlists: 50, items: 500 };
+const LIB_TABS = { history: "Watch history", favorites: "Favorites", later: "Watch later", playlists: "Playlists" };
+const LIB_EMPTY = {
+  history: "Nothing watched yet.\nVideos you open appear here, newest first (the last 200 are kept).",
+  favorites: "No favorites yet.\nOpen a video and press \"Favorite\" to keep it here.",
+  later: "Nothing saved for later.\nOpen a video and press \"Watch later\" to save it here."
+};
+function cleanLibrary(raw) {
+  const out = { history: [], favorites: [], later: [], playlists: [] }, list = k => Array.isArray(raw?.[k]) ? raw[k] : [];
+  for (const k of ["history", "favorites", "later"]) {
+    const seen = new Set();
+    for (const e of list(k)) {
+      const id = typeof e?.id === "string" ? e.id : "";
+      if (VID_RE.test(id) && !seen.has(id) && out[k].length < LIB_LIMITS[k]) { seen.add(id); out[k].push({ id, at: Number.isFinite(+e.at) && +e.at > 0 ? +e.at : 0 }); }
+    }
+  }
+  const ids = new Set();
+  for (const pl of list("playlists").slice(0, LIB_LIMITS.playlists)) {
+    const id = typeof pl?.id === "string" && /^[a-z0-9]{4,20}$/.test(pl.id) ? pl.id : "", name = str(pl?.name, 60).trim();
+    if (!id || !name || ids.has(id)) continue;
+    ids.add(id);
+    out.playlists.push({ id, name, items: [...new Set((Array.isArray(pl.items) ? pl.items : []).filter(x => typeof x === "string" && VID_RE.test(x)))].slice(0, LIB_LIMITS.items) });
+  }
+  return out;
+}
+const saveLibrary = () => store.set("library", S.library);
+const inList = (kind, id) => S.library[kind].some(e => e.id === id);
+const playlistOf = id => S.library.playlists.find(p => p.id === id);
+function recordWatch(id) {
+  S.library.history = [{ id, at: Date.now() }, ...S.library.history.filter(e => e.id !== id)].slice(0, LIB_LIMITS.history);
+  saveLibrary();
+}
+function toggleInList(kind, id) {
+  S.library[kind] = inList(kind, id) ? S.library[kind].filter(e => e.id !== id) : [{ id, at: Date.now() }, ...S.library[kind]].slice(0, LIB_LIMITS[kind]);
+  saveLibrary();
+  return inList(kind, id);
+}
+/* The videos of one library list, newest saved first. group is "l:history", "l:favorites", "l:later" or "l:pl:<playlist id>". */
+function libraryVideos(group) {
+  const byId = buildLibrary().byId, name = group.slice(2);
+  const ids = name.startsWith("pl:") ? playlistOf(name.slice(3))?.items || [] : (S.library[name] || []).map(e => e.id);
+  return ids.map(id => byId.get(id)).filter(Boolean);
+}
+/* "2h ago" style times: the day-based ago() is too coarse for a history list. */
+function since(ts) {
+  const min = Math.round((Date.now() - ts) / 6e4);
+  return min < 1 ? "just now" : min < 60 ? `${min}m ago` : min < 1440 ? `${Math.floor(min / 60)}h ago` : ago(ts);
+}
+const toggleLabels = { favorites: ["♡ Favorite", "♥ Favorited"], later: ["+ Watch later", "✓ Saved for later"] };
+const toggleButton = (kind, id) => `<button data-act="${kind === "favorites" ? "fav" : "later"}" data-id="${id}" aria-pressed="${inList(kind, id)}">${toggleLabels[kind][inList(kind, id) ? 1 : 0]}</button>`;
+const playlistPicker = id => `<select data-addpl="${id}" aria-label="Add to playlist"><option value="">Add to playlist...</option>${S.library.playlists.map(p =>
+  `<option value="${p.id}">${p.items.includes(id) ? "✓ " : ""}${esc(p.name)}</option>`).join("")}<option value="__new">+ New playlist...</option></select>`;
+function viewLibrary(tab, plid) {
+  const t = Object.hasOwn(LIB_TABS, tab) ? tab : "history";
+  const tabs = `<div class="tools"><div class="bar tabs">${Object.entries(LIB_TABS).map(([k, label]) => {
+    const n = k === "playlists" ? S.library.playlists.length : buildLibraryCount(k);
+    return `<a href="#/library/${k}">${k === t ? `<b>${label} (${n})</b>` : `${label} (${n})`}</a>`; }).join("")}</div>
+    ${t === "history" && S.library.history.length ? `<button data-act="clearhistory">Clear history</button>` : ""}</div>`;
+  const note = `<p class="muted">Saved only in this browser, so it isn't shared and isn't in the published catalog.</p>`;
+  if (t === "playlists" && plid) {
+    const pl = playlistOf(plid); if (!pl) return notFound();
+    const list = libraryVideos(`l:pl:${plid}`), from = { artist: "me", group: `l:pl:${plid}`, sort: "latest" };
+    return `${heading(pl.name)}<p class="muted"><a href="#/library/playlists">All playlists</a> · ${count(pl.items.length, "video")}</p>
+      <div class="bar">${list.length ? `<a class="button play" href="${esc(watchLink(list[0].id, from))}">▶ Play All</a>` : ""}<button data-act="renamepl" data-id="${pl.id}">Rename</button><button data-act="deletepl" data-id="${pl.id}">Delete playlist</button></div>
+      ${list.length ? videoList(list, { artist: true, from, forget: `pl:${plid}` }, "queue") : emptyNote("This playlist is empty.\nOpen a video and choose this playlist from \"Add to playlist\".")}`;
+  }
+  if (t === "playlists") return `${heading("My Library")}${tabs}${note}
+    <form data-form="newpl" class="bar"><input name="name" maxlength="60" required aria-label="New playlist name" placeholder="New playlist name"><button>Create playlist</button></form>
+    ${S.library.playlists.length ? `<ul class="plist">${S.library.playlists.map(p => `<li><a href="#/library/playlists/${p.id}">${esc(p.name)}</a><span class="muted">${count(p.items.length, "video")}</span></li>`).join("")}</ul>`
+      : emptyNote("No playlists yet.\nType a name above to make one, then add videos from any video page.")}`;
+  const list = libraryVideos(`l:${t}`), from = { artist: "me", group: `l:${t}`, sort: "latest" };
+  const stamps = new Map(S.library[t].map(e => [e.id, e.at ? `${t === "history" ? "Watched" : "Added"} ${since(e.at)}` : ""]));
+  return `${heading("My Library")}${tabs}${note}${list.length ? `<div class="bar"><a class="button play" href="${esc(watchLink(list[0].id, from))}">▶ Play All</a></div>${videoList(list, { artist: true, from, forget: t, stamps }, "queue")}` : emptyNote(LIB_EMPTY[t])}`;
+}
+const buildLibraryCount = kind => libraryVideos(`l:${kind}`).length;
+function newPlaylist(name) {
+  name = String(name || "").trim().slice(0, 60);
+  if (!name) { toast("Give the playlist a name."); return null; }
+  if (S.library.playlists.length >= LIB_LIMITS.playlists) { toast(`You can keep up to ${LIB_LIMITS.playlists} playlists.\nDelete one you no longer use first.`); return null; }
+  const pl = { id: Math.random().toString(36).slice(2, 10).padEnd(8, "0"), name, items: [] };
+  S.library.playlists.push(pl); saveLibrary(); return pl;
+}
+
 /* ----- managing channels ----- */
 const FIELD_LABELS = { tagline: "Tagline (the headline under the name)", intro: "Short intro (under the tagline)", about: "About text (empty = the channel's YouTube description)",
   debut: "Debut date", members: "Members", bannerUrl: "Banner image link (https, empty = YouTube banner)", avatarUrl: "Profile image link (https)" };
@@ -1559,13 +1656,13 @@ const notFound = () => heading("Page not found") + `<p><a href="#/">Back home</a
 let lastPath = "", lastPlace = "";
 /* The side menu (bottom bar on a phone). Icons are small line drawings. */
 const ICONS = { home: "M3 11l9-8 9 8M5 10v10h5v-6h4v6h5V10", companies: "M4 21V4h9v17M13 9h7v12M8 8h1M8 12h1M8 16h1M16 13h1M16 17h1",
-  search: "M11 4a7 7 0 100 14 7 7 0 000-14zM21 21l-5-5", artists: "M9 11a3 3 0 100-6 3 3 0 000 6zM3 20c0-3.5 2.7-6 6-6s6 2.5 6 6M16 11a2.5 2.5 0 100-5M17 14c2.5.3 4 2.3 4 5", manage: "M4 6h16M4 12h16M4 18h10", settings: "M4 7h10M18 7h2M4 17h2M10 17h10M14 5v4M8 15v4" };
-const NAV_ACTIVE = { "": "home", companies: "companies", search: "search", playlist: "artists", artists: "artists", artist: "artists", collection: "artists", collections: "artists", watch: "artists", manage: "manage", settings: "settings" };
+  library: "M5 4h14v16H5zM9 4v16M13 9h3M13 13h3", search: "M11 4a7 7 0 100 14 7 7 0 000-14zM21 21l-5-5", artists: "M9 11a3 3 0 100-6 3 3 0 000 6zM3 20c0-3.5 2.7-6 6-6s6 2.5 6 6M16 11a2.5 2.5 0 100-5M17 14c2.5.3 4 2.3 4 5", manage: "M4 6h16M4 12h16M4 18h10", settings: "M4 7h10M18 7h2M4 17h2M10 17h10M14 5v4M8 15v4" };
+const NAV_ACTIVE = { "": "home", library: "library", companies: "companies", search: "search", playlist: "artists", artists: "artists", artist: "artists", collection: "artists", collections: "artists", watch: "artists", manage: "manage", settings: "settings" };
 function navHtml(page) {
   const here = Object.hasOwn(NAV_ACTIVE, page || "") ? NAV_ACTIVE[page || ""] : "";
   const item = (key, href, label, extra = "") => `<a class="nav ${extra}" href="${href}" ${here === key ? 'aria-current="page"' : ""}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[key]}"/></svg><span>${label}</span></a>`;
   return `<a class="logo" href="#/" aria-label="DEPT. 404 home"><b>DEPT.</b><i>404</i><small>Entertainment archive</small></a>
-    ${item("home", "#/", "Home")}${item("companies", "#/companies", "Companies")}${item("artists", "#/artists", "Artists")}${item("search", "#/search", "Search", "desk")}<span class="gap"></span>
+    ${item("home", "#/", "Home")}${item("companies", "#/companies", "Companies")}${item("artists", "#/artists", "Artists")}${item("search", "#/search", "Search", "desk")}${item("library", "#/library", "Library")}<span class="gap"></span>
     ${isAdmin() ? item("manage", "#/manage", "Manage") : ""}${item("settings", "#/settings", "Settings")}<p class="tag">Archive.<br>K-pop.<br>Since 404.</p>`;
 }
 const decode = s => { try { return decodeURIComponent(s); } catch { return s; } };
@@ -1580,7 +1677,7 @@ function route() {
   $("#theme").textContent = document.documentElement.dataset.theme === "light" ? "Dark mode" : "Light mode";
   if (loading) { $("#app").innerHTML = "<p>Loading the catalog...</p>"; return; }
   const screens = {
-    "": viewHome, search: () => viewSearch(parseSearch(path.slice(2))), playlist: () => viewPlaylist(a, b), companies: viewCompanies, artists: () => viewArtists(a), artist: () => viewChannel(a, b, c), collection: () => viewCollection(a, b), collections: () => viewCollections(a),
+    "": viewHome, library: () => viewLibrary(a, b), search: () => viewSearch(parseSearch(path.slice(2))), playlist: () => viewPlaylist(a, b), companies: viewCompanies, artists: () => viewArtists(a), artist: () => viewChannel(a, b, c), collection: () => viewCollection(a, b), collections: () => viewCollections(a),
     watch: () => viewWatch(a, b, c, d), manage: () => a === "edit" ? viewEdit(b) : viewManage(), settings: viewSettings
   };
   try {
@@ -1773,6 +1870,26 @@ document.addEventListener("click", e => {
   else if (act === "follow") { S.follows = S.follows.includes(id) ? S.follows.filter(x => x !== id) : [...S.follows, id]; save("follows"); rerender(); }
   else if (act === "remove") removeArtist(id);
   else if (act === "rmcompany") removeCompanyLink(id);
+  else if (act === "fav" || act === "later") { // updates the button in place, so the video keeps playing
+    const kind = act === "fav" ? "favorites" : "later", on = toggleInList(kind, id);
+    el.setAttribute("aria-pressed", on); el.textContent = toggleLabels[kind][on ? 1 : 0];
+    toast(kind === "favorites" ? (on ? "Added to Favorites." : "Removed from Favorites.") : (on ? "Saved to Watch later." : "Removed from Watch later."));
+  }
+  else if (act === "unlist") {
+    const list = el.dataset.list;
+    if (list.startsWith("pl:")) { const pl = playlistOf(list.slice(3)); if (pl) pl.items = pl.items.filter(x => x !== id); }
+    else S.library[list] = S.library[list].filter(e => e.id !== id);
+    saveLibrary(); rerender();
+  }
+  else if (act === "clearhistory") { if (confirm("Clear your watch history?\nThis only affects this browser. Favorites, Watch later and playlists are kept.")) { S.library.history = []; saveLibrary(); rerender(); } }
+  else if (act === "renamepl") {
+    const pl = playlistOf(id), name = pl && prompt("New name for this playlist?", pl.name);
+    if (name?.trim()) { pl.name = name.trim().slice(0, 60); saveLibrary(); rerender(); }
+  }
+  else if (act === "deletepl") {
+    const pl = playlistOf(id);
+    if (pl && confirm(`Delete the playlist "${pl.name}"?\nThe videos themselves are not affected.`)) { S.library.playlists = S.library.playlists.filter(x => x !== pl); saveLibrary(); location.hash = "#/library/playlists"; }
+  }
   else if (act === "savekey") { S.settings.apiKey = $("#key").value.trim(); save("settings"); rerender(); toast(S.settings.apiKey ? "API key saved in this browser." : "API key removed from this browser."); }
   else if (act === "testgh") testGithub();
   else if (act === "publishgh") publishCatalog();
@@ -1792,6 +1909,7 @@ document.addEventListener("submit", e => {
   if (form.dataset.form === "github") saveGithub();
   else if (form.dataset.form === "add") addChannels(fields);
   else if (form.dataset.form === "member") addMember(fields);
+  else if (form.dataset.form === "newpl") { const pl = newPlaylist(fields.name); if (pl) location.hash = `#/library/playlists/${pl.id}`; }
   else if (form.dataset.form === "company") setCompanyParent(fields.name, fields.parent);
   else saveEdit(form.dataset.id, fields);
 });
@@ -1803,6 +1921,16 @@ document.addEventListener("change", async e => {
     s.cats = [...document.querySelectorAll("input[data-sf=cat]:checked")].map(x => x.value);
     s.artist = val("artist"); s.company = val("company"); s.date = val("date") || "any"; s.sort = val("sort") || "recent";
     location.hash = searchLink(s);
+  }
+  else if (el.dataset.addpl) { // "Add to playlist" on a video page: no redraw, so the video keeps playing
+    const vid = el.dataset.addpl;
+    let pl = el.value === "__new" ? newPlaylist(prompt("Name for the new playlist?") || "") : playlistOf(el.value);
+    if (pl) {
+      const had = pl.items.includes(vid);
+      if (!had && pl.items.length >= LIB_LIMITS.items) toast(`A playlist holds up to ${LIB_LIMITS.items} videos.`);
+      else { if (!had) pl.items.push(vid); saveLibrary(); toast(had ? `It is already in "${pl.name}".` : `Added to "${pl.name}".`); }
+    }
+    $("#libactions")?.querySelector("[data-addpl]")?.replaceWith(Object.assign(document.createElement("div"), { innerHTML: playlistPicker(vid) }).firstElementChild);
   }
   else if (el.dataset.memberof) setMemberOf(el.dataset.memberof, el.value);
   else if (el.dataset.cparent) setCompanyParent(el.dataset.cparent, el.value);
