@@ -244,6 +244,14 @@ table.info th, table.info td { text-align: left; vertical-align: top; padding: 1
 table.info th { width: 34%; font-weight: 700; }
 .info-more { margin-top: 8px; }
 .info-more summary { cursor: pointer; color: var(--violet-hi); margin-bottom: 8px; }
+/* ----- explore and scroll boxes ----- */
+.strip { display: flex; gap: 16px; overflow-x: auto; padding-bottom: 10px; scroll-snap-type: x proximity; }
+.strip li { flex: 0 0 240px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-content: start; min-width: 0; scroll-snap-align: start; }
+.strip .thumb { grid-column: 1 / -1; }
+.chips a[aria-current="true"] { background: var(--active); border-color: var(--violet-hi); }
+/* A long list gets its own scrolling box, so the page doesn't grow with every channel you add. */
+.scrollbox { max-height: min(560px, 70vh); overflow-y: auto; border: 1px solid var(--line); border-radius: 12px; padding: 0 16px 8px; margin: 10px 0 20px; background: var(--panel); overscroll-behavior: contain; }
+.scrollbox > h2:first-child { margin-top: 14px; }
 </style>
 </head>
 <body>
@@ -1281,7 +1289,7 @@ function viewHome() {
       : `No videos yet.\nIf this is your site, open Settings, save your YouTube API key, then sync.\nIf you are visiting, the catalog has not been published yet.${S.loadWhy ? "\n\nWhy it did not load: " + S.loadWhy : ""}`);
   const newest = a => lib.byArtist.get(a.id)?.[0]?.pub || 0;
   return notice() + featured(lib) + following +
-    `<h2>Latest transmissions</h2>${videoList(lib.all.slice(0, 10), { artist: true })}` +
+    `<h2>Latest transmissions</h2>${videoList(lib.all.slice(0, 10), { artist: true })}<p><a href="#/explore">Explore by kind of video →</a></p>` +
     `<h2>Featured artists</h2>${tiles([...pages].sort((a, b) => newest(b) - newest(a)).slice(0, 10))}<p><a href="#/artists">View all artists</a></p>` +
     `<h2>Explore companies</h2>${companyTiles()}`;
 }
@@ -1689,6 +1697,44 @@ function wikiSection(name) {
   return `<section class="wiki" id="wiki" data-name="${esc(name)}">${wikiHtml(hit ? hit.data : undefined, name)}</section>`;
 }
 
+/* ----- Explore: the newest videos across every artist, by kind of video ----- */
+const EXPLORE_SORTS = { latest: SORTS.latest, oldest: SORTS.oldest, views: SORTS.views };
+const EXPLORE_ROW = 10;       // videos in each row of the Explore page
+const POPULAR_DAYS = 30;      // "Most viewed lately" looks at this many days
+function parseExplore(raw) {
+  const m = raw.match(/^explore(?:\/([^?]*))?(?:\?(.*))?$/), p = new URLSearchParams(m?.[2] || ""), cat = decode(m?.[1] || "");
+  return { cat: Object.hasOwn(CATEGORIES, cat) ? cat : "", sort: Object.hasOwn(EXPLORE_SORTS, p.get("s")) ? p.get("s") : "latest", company: p.get("co") || "" };
+}
+function exploreLink(x) {
+  const p = new URLSearchParams();
+  if (x.sort && x.sort !== "latest") p.set("s", x.sort);
+  if (x.company) p.set("co", x.company);
+  const extra = p.toString();
+  return `#/explore${x.cat ? "/" + x.cat : ""}${extra ? "?" + extra : ""}`;
+}
+function viewExplore(x) {
+  const lib = buildLibrary(), sorted = list => x.sort === "latest" ? list : [...list].sort(EXPLORE_SORTS[x.sort][1]);
+  const pool = x.company ? lib.all.filter(v => companyFamily(x.company).includes(companyOf(v.source))) : lib.all;
+  const opt = (value, label, now) => `<option value="${esc(value)}" ${value === now ? "selected" : ""}>${esc(label)}</option>`;
+  const controls = `<div class="bar"><select data-ex="company" aria-label="Company">${opt("", "All companies", x.company)}${companyNames().filter(c => c !== "Other artists").map(c => opt(c, c, x.company)).join("")}</select>
+    <select data-ex="sort" aria-label="Sort by">${Object.entries(EXPLORE_SORTS).map(([k, [label]]) => opt(k, label, x.sort)).join("")}</select></div>`;
+  const byCat = Object.fromEntries(Object.keys(CATEGORIES).map(k => [k, pool.filter(v => v.category === k)]));
+  const kinds = Object.keys(CATEGORIES).filter(k => byCat[k].length);
+  const chips = `<div class="chips"><a href="${exploreLink({ ...x, cat: "" })}" ${!x.cat ? 'aria-current="true"' : ""}>All</a>${kinds.map(k =>
+    `<a href="${exploreLink({ ...x, cat: k })}" ${x.cat === k ? 'aria-current="true"' : ""}>${CATEGORIES[k]} (${byCat[k].length})</a>`).join("")}</div>`;
+  const head = `${heading("Explore")}<p class="muted">The newest videos from every artist, by kind of video.</p>${chips}${controls}`;
+  if (!lib.all.length) return heading("Explore") + emptyNote("No videos yet.\nThey appear here after your channels are synced and published.");
+  if (!pool.length) return head + emptyNote(`No videos from ${x.company} yet.`);
+  if (x.cat) {
+    const list = sorted(byCat[x.cat]);
+    return `${head}<h2>${CATEGORIES[x.cat]}</h2>${list.length ? videoList(list.slice(0, shown), { artist: true }) : emptyNote("Nothing in this group yet.")}${showMore(list.length)}`;
+  }
+  const lately = pool.filter(v => v.pub >= Date.now() - POPULAR_DAYS * 864e5 && v.vc > 0).sort(EXPLORE_SORTS.views[1]).slice(0, EXPLORE_ROW);
+  const row = (title, list, more) => `<h2>${more ? `<a href="${more}">${title}</a>` : title}</h2><ul class="list strip">${list.map(v => videoRow(v, { artist: true })).join("")}</ul>${more ? `<p><a href="${more}">View all →</a></p>` : ""}`;
+  return head + (lately.length >= 3 && x.sort === "latest" ? row(`Most viewed in the last ${POPULAR_DAYS} days`, lately) : "") +
+    kinds.map(k => row(CATEGORIES[k], sorted(byCat[k]).slice(0, EXPLORE_ROW), exploreLink({ ...x, cat: k }))).join("");
+}
+
 /* ----- managing channels ----- */
 const FIELD_LABELS = { tagline: "Tagline (the headline under the name)", intro: "Short intro (under the tagline)", about: "About text (empty = the channel's YouTube description)",
   debut: "Debut date", members: "Members", bannerUrl: "Banner image link (https, empty = YouTube banner)", avatarUrl: "Profile image link (https)" };
@@ -1714,9 +1760,9 @@ const companyManager = () => `<h2>Companies and labels</h2>
     ${input("name", "Name", "", 'required list="companies"')}
     <label class="field">Part of (leave empty for a top-level company)<select name="parent">${companyOptions("")}</select></label>
     <p><button>Save company</button></p></fieldset></form>
-  ${companyNames().filter(c => c !== "Other artists").map(c => `<div class="bar"><b>${esc(c)}</b><label>Part of <select data-cparent="${esc(c)}" aria-label="${esc(c)} is part of" ${off()}>${companyOptions(parentCompany(c), c)}</select></label>
+  <div class="scrollbox">${companyNames().filter(c => c !== "Other artists").map(c => `<div class="bar"><b>${esc(c)}</b><label>Part of <select data-cparent="${esc(c)}" aria-label="${esc(c)} is part of" ${off()}>${companyOptions(parentCompany(c), c)}</select></label>
     <label>Wikipedia article <input data-cwiki="${esc(c)}" value="${esc(S.companies.find(x => x.name === c)?.wiki || "")}" placeholder="${esc(c)}" maxlength="200" aria-label="Wikipedia article for ${esc(c)}" ${off()}></label><a href="#/artists/${encodeURIComponent(c)}">View page</a>
-    ${S.companies.some(x => x.name === c) ? `<button data-act="rmcompany" data-id="${esc(c)}" ${off()}>Forget link</button>` : ""}</div>`).join("")}`;
+    ${S.companies.some(x => x.name === c) ? `<button data-act="rmcompany" data-id="${esc(c)}" ${off()}>Forget link</button>` : ""}</div>`).join("")}</div>`;
 function viewManage() {
   if (!isAdmin()) return needKey();
   return `${heading("Manage channels")}${notice()}
@@ -1732,10 +1778,10 @@ function viewManage() {
     ${channels().length ? `<form data-form="member"><fieldset ${off()}><legend>Add a member page (solo videos on a group's channel)</legend>
       ${parentField("")}${input("name", "Member's name", "", "required")}${namesField("")}<p><button>Add member page</button></p></fieldset></form>` : ""}
     ${companyManager()}
-    ${channels().map(c => `<h2><a href="${artistLink(c)}">${esc(c.name)}</a></h2><p class="muted">${esc(c.company || "No company set")}</p>${channelControls(c)}${groupField(c)}
+    ${channels().length ? `<h2>Your channels (${channels().length})</h2>` : ""}<div class="scrollbox">${channels().map(c => `<h2><a href="${artistLink(c)}">${esc(c.name)}</a></h2><p class="muted">${esc(c.company || "No company set")}</p>${channelControls(c)}${groupField(c)}
       <div class="bar"><button data-act="remove" data-id="${c.id}" ${off()}>Remove channel</button></div>
       ${linkedTo(c.id).map(m => `<div class="bar">Linked member channel: <a href="${artistLink(m)}">${esc(m.name)}</a></div>`).join("")}
-      ${membersOf(c.id).map(m => `<div class="bar">Member page: <a href="${artistLink(m)}">${esc(m.name)}</a> (${count(videoCount(m), "video")}) <a href="#/manage/edit/${m.id}">Edit page</a><button data-act="remove" data-id="${m.id}" ${off()}>Remove</button></div>`).join("")}`).join("")}`;
+      ${membersOf(c.id).map(m => `<div class="bar">Member page: <a href="${artistLink(m)}">${esc(m.name)}</a> (${count(videoCount(m), "video")}) <a href="#/manage/edit/${m.id}">Edit page</a><button data-act="remove" data-id="${m.id}" ${off()}>Remove</button></div>`).join("")}`).join("")}</div>`;
 }
 function viewEdit(id) {
   if (!isAdmin()) return needKey();
@@ -1774,20 +1820,20 @@ const notFound = () => heading("Page not found") + `<p><a href="#/">Back home</a
 let lastPath = "", lastPlace = "";
 /* The side menu (bottom bar on a phone). Icons are small line drawings. */
 const ICONS = { home: "M3 11l9-8 9 8M5 10v10h5v-6h4v6h5V10", companies: "M4 21V4h9v17M13 9h7v12M8 8h1M8 12h1M8 16h1M16 13h1M16 17h1",
-  library: "M5 4h14v16H5zM9 4v16M13 9h3M13 13h3", search: "M11 4a7 7 0 100 14 7 7 0 000-14zM21 21l-5-5", artists: "M9 11a3 3 0 100-6 3 3 0 000 6zM3 20c0-3.5 2.7-6 6-6s6 2.5 6 6M16 11a2.5 2.5 0 100-5M17 14c2.5.3 4 2.3 4 5", manage: "M4 6h16M4 12h16M4 18h10", settings: "M4 7h10M18 7h2M4 17h2M10 17h10M14 5v4M8 15v4" };
-const NAV_ACTIVE = { "": "home", library: "library", companies: "companies", search: "search", playlist: "artists", artists: "artists", artist: "artists", collection: "artists", collections: "artists", watch: "artists", manage: "manage", settings: "settings" };
+  explore: "M12 3a9 9 0 100 18 9 9 0 000-18zM15.5 8.5l-2 5-5 2 2-5z", library: "M5 4h14v16H5zM9 4v16M13 9h3M13 13h3", search: "M11 4a7 7 0 100 14 7 7 0 000-14zM21 21l-5-5", artists: "M9 11a3 3 0 100-6 3 3 0 000 6zM3 20c0-3.5 2.7-6 6-6s6 2.5 6 6M16 11a2.5 2.5 0 100-5M17 14c2.5.3 4 2.3 4 5", manage: "M4 6h16M4 12h16M4 18h10", settings: "M4 7h10M18 7h2M4 17h2M10 17h10M14 5v4M8 15v4" };
+const NAV_ACTIVE = { "": "home", explore: "explore", library: "library", companies: "companies", search: "search", playlist: "artists", artists: "artists", artist: "artists", collection: "artists", collections: "artists", watch: "artists", manage: "manage", settings: "settings" };
 function navHtml(page) {
   const here = Object.hasOwn(NAV_ACTIVE, page || "") ? NAV_ACTIVE[page || ""] : "";
   const item = (key, href, label, extra = "") => `<a class="nav ${extra}" href="${href}" ${here === key ? 'aria-current="page"' : ""}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[key]}"/></svg><span>${label}</span></a>`;
   return `<a class="logo" href="#/" aria-label="DEPT. 404 home"><b>DEPT.</b><i>404</i><small>Entertainment archive</small></a>
-    ${item("home", "#/", "Home")}${item("companies", "#/companies", "Companies")}${item("artists", "#/artists", "Artists")}${item("search", "#/search", "Search", "desk")}${item("library", "#/library", "Library")}<span class="gap"></span>
+    ${item("home", "#/", "Home")}${item("companies", "#/companies", "Companies")}${item("artists", "#/artists", "Artists")}${item("explore", "#/explore", "Explore", "desk")}${item("search", "#/search", "Search", "desk")}${item("library", "#/library", "Library")}<span class="gap"></span>
     ${isAdmin() ? item("manage", "#/manage", "Manage") : ""}${item("settings", "#/settings", "Settings")}<p class="tag">Archive.<br>K-pop.<br>Since 404.</p>`;
 }
 const decode = s => { try { return decodeURIComponent(s); } catch { return s; } };
 function route() {
   destroyPlayer();
   const path = location.hash || "#/", [page, a, b, c, d] = path.slice(2).split("/").map(decode);
-  const place = page === "artist" ? `artist/${a}` : page === "search" ? `search/${parseSearch(path.slice(2)).q}` : path; // switching tabs on a channel page keeps your place
+  const place = page === "artist" ? `artist/${a}` : page === "search" ? `search/${parseSearch(path.slice(2)).q}` : page === "explore" ? "explore" : path; // switching tabs on a channel page keeps your place
   if (path !== lastPath) shown = FIRST_PAGE;
   if (place !== lastPlace) scrollTo(0, 0);
   lastPath = path; lastPlace = place;
@@ -1795,7 +1841,7 @@ function route() {
   $("#theme").textContent = document.documentElement.dataset.theme === "light" ? "Dark mode" : "Light mode";
   if (loading) { $("#app").innerHTML = "<p>Loading the catalog...</p>"; return; }
   const screens = {
-    "": viewHome, library: () => viewLibrary(a, b), search: () => viewSearch(parseSearch(path.slice(2))), playlist: () => viewPlaylist(a, b), companies: viewCompanies, artists: () => viewArtists(a), artist: () => viewChannel(a, b, c), collection: () => viewCollection(a, b), collections: () => viewCollections(a),
+    "": viewHome, explore: () => viewExplore(parseExplore(path.slice(2))), library: () => viewLibrary(a, b), search: () => viewSearch(parseSearch(path.slice(2))), playlist: () => viewPlaylist(a, b), companies: viewCompanies, artists: () => viewArtists(a), artist: () => viewChannel(a, b, c), collection: () => viewCollection(a, b), collections: () => viewCollections(a),
     watch: () => viewWatch(a, b, c, d), manage: () => a === "edit" ? viewEdit(b) : viewManage(), settings: viewSettings
   };
   try {
@@ -1804,7 +1850,11 @@ function route() {
   const box = $("#q"); if (box && document.activeElement !== box) box.value = page === "search" ? parseSearch(path.slice(2)).q : "";
   $("#snapnote").textContent = S.snapshotAt ? `Catalog published ${new Date(S.snapshotAt).toLocaleDateString()}.` : "";
 }
-const rerender = () => { const y = scrollY; route(); scrollTo(0, y); };
+const rerender = () => {
+  const y = scrollY, inner = [...document.querySelectorAll(".scrollbox")].map(box => box.scrollTop); // scroll boxes keep their place too
+  route(); scrollTo(0, y);
+  document.querySelectorAll(".scrollbox").forEach((box, i) => { box.scrollTop = inner[i] || 0; });
+};
 const unlockForms = () => document.querySelectorAll("form[data-form] fieldset").forEach(box => box.disabled = busy);
 // Redraws pages that show sync status. Never the player, and never an edit form you may be typing in.
 const refreshJobScreen = () => { if (/^#\/(settings|manage$|artist\/)/.test(location.hash)) rerender(); else unlockForms(); };
@@ -2059,6 +2109,11 @@ document.addEventListener("change", async e => {
       else { if (!had) pl.items.push(vid); saveLibrary(); toast(had ? `It is already in "${pl.name}".` : `Added to "${pl.name}".`); }
     }
     $("#libactions")?.querySelector("[data-addpl]")?.replaceWith(Object.assign(document.createElement("div"), { innerHTML: playlistPicker(vid) }).firstElementChild);
+  }
+  else if (el.dataset.ex) { // Explore filters: read both, keep the group you are in
+    const x = parseExplore(location.hash.slice(2));
+    x.company = $("select[data-ex=company]")?.value || ""; x.sort = $("select[data-ex=sort]")?.value || "latest";
+    location.hash = exploreLink(x);
   }
   else if (el.dataset.memberof) setMemberOf(el.dataset.memberof, el.value);
   else if (el.dataset.cwiki) setCompanyWiki(el.dataset.cwiki, el.value);
